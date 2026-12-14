@@ -112,6 +112,19 @@ function normalizeName(name: string) {
   return name.trim().replace(/\s+/g, " ").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("es");
 }
 
+function getEmployeeRoleLabel(role: string) {
+  const roleLabels: Record<string, string> = {
+    coc: "Cocina",
+    deliv: "Delivery",
+    prod: "Producción",
+    most: "Mostrador",
+    train: "Entrenadora",
+    com: "Comedor",
+    bdayoffpaid: "Cumpleaños",
+  };
+  return roleLabels[normalizeName(role)] ?? role;
+}
+
 function getScheduleDays(schedule: Schedule | null): ScheduleDay[] {
   if (!schedule) return [];
   const [startYear, startMonth, startDay] = schedule.week_start_date.split("-").map(Number);
@@ -379,9 +392,7 @@ export default function Home() {
   const [uploadNotice, setUploadNotice] = useState("");
 
   const [query, setQuery] = useState("");
-  const [lookupInput, setLookupInput] = useState("");
-  const [otherEmployee, setOtherEmployee] = useState<Employee | null>(null);
-  const [lookupMessage, setLookupMessage] = useState("");
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
 
   const [schedule, setSchedule] = useState<Schedule | null>(null);
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -404,6 +415,10 @@ export default function Home() {
   const employee = useMemo(
     () => (linkedEmployee ? employees.find((person) => person.id === linkedEmployee.id) ?? null : null),
     [employees, linkedEmployee],
+  );
+  const selectedEmployee = useMemo(
+    () => employees.find((person) => person.id === selectedEmployeeId) ?? null,
+    [employees, selectedEmployeeId],
   );
 
   // Limpiar cualquier identidad heredada en localStorage cuando se inicia la app
@@ -650,9 +665,23 @@ export default function Home() {
     };
   }, [activeSection, accessContext?.permissions.manage_users, adminRefresh, sessionAccessToken]);
 
-  const filteredEmployees = employees.filter((person) =>
-    normalizeName(`${person.name} ${person.role}`).includes(normalizeName(query)),
-  );
+  const filteredEmployees = useMemo(() => {
+    const searchTerms = normalizeName(query).split(" ").filter(Boolean);
+    return employees
+      .filter((person) => {
+        const searchableText = normalizeName(`${person.name} ${person.role} ${getEmployeeRoleLabel(person.role)}`);
+        return searchTerms.every((term) => searchableText.includes(term));
+      })
+      .sort((first, second) => first.name.localeCompare(second.name, "es"));
+  }, [employees, query]);
+  const employeeGroups = useMemo(() => {
+    const groups = new Map<string, Employee[]>();
+    for (const person of filteredEmployees) {
+      const initial = normalizeName(person.name).charAt(0).toLocaleUpperCase("es-MX") || "#";
+      groups.set(initial, [...(groups.get(initial) ?? []), person]);
+    }
+    return Array.from(groups, ([initial, people]) => ({ initial, people }));
+  }, [filteredEmployees]);
 
   async function handleClaimEmployee(employeeId: string) {
     if (!supabase) return;
@@ -696,21 +725,6 @@ export default function Home() {
     } catch (error: unknown) {
       setAdminError(error instanceof Error ? error.message : "No se pudo guardar el cambio.");
     }
-  }
-
-  function handleLookupSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const matchingEmployee = employees.find((person) => normalizeName(person.name) === normalizeName(lookupInput));
-    if (!matchingEmployee) {
-      setOtherEmployee(null);
-      setLookupMessage(
-        scheduleError ||
-          (employees.length ? "No encontramos a esa persona en el personal registrado." : "Todavía no hay personal ni horarios publicados."),
-      );
-      return;
-    }
-    setOtherEmployee(matchingEmployee);
-    setLookupMessage("");
   }
 
   async function handleAuthSubmit(credentials: AuthCredentials) {
@@ -774,7 +788,7 @@ export default function Home() {
       setSchedule(null);
       setEmployees([]);
       setScheduleError("");
-      setOtherEmployee(null);
+      setSelectedEmployeeId(null);
       setClaimNotice("");
       setClaimError("");
       setActiveSection("schedules");
@@ -1005,6 +1019,103 @@ export default function Home() {
           );
         })}
       </div>
+    );
+  }
+
+  function renderEmployeeDirectory(isMobile = false) {
+    const selectedDetailsId = isMobile ? "mobile-directory-selected" : "directory-selected";
+    return (
+      <section className={`schedule-card employee-directory ${isMobile ? "mobile-directory" : ""}`} id={isMobile ? "mobile-personal" : "personal"}>
+        <div className="schedule-heading directory-heading">
+          <div>
+            <h2>Directorio de personal</h2>
+            <p>{schedule ? `${formatScheduleRange(schedule)} · ${filteredEmployees.length} personas` : "Horarios del equipo"}</p>
+          </div>
+          <label className="search-box directory-search">
+            <Icon name="search" size={17} />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Nombre o área"
+              aria-label="Buscar personas por nombre o área"
+            />
+          </label>
+        </div>
+
+        <div className="directory-layout">
+          <div className="directory-list">
+            {scheduleLoading ? (
+              <p className="no-schedule-message" role="status">Cargando el directorio y los horarios…</p>
+            ) : !schedule ? (
+              <p className="no-schedule-message">Todavía no hay una semana publicada para consultar horarios.</p>
+            ) : employeeGroups.length ? (
+              <div className="directory-groups">
+                {employeeGroups.map((group) => (
+                  <section className="directory-group" key={group.initial} aria-label={`Personas con ${group.initial}`}>
+                    <h3>{group.initial}</h3>
+                    <ul>
+                      {group.people.map((person) => (
+                        <li key={person.id}>
+                          <button
+                            type="button"
+                            className={`directory-person ${selectedEmployeeId === person.id ? "selected" : ""}`}
+                            aria-pressed={selectedEmployeeId === person.id}
+                            onClick={() => {
+                              setSelectedEmployeeId(person.id);
+                              window.setTimeout(
+                                () => document.getElementById(selectedDetailsId)?.scrollIntoView({ behavior: "smooth", block: "nearest" }),
+                                50,
+                              );
+                            }}
+                          >
+                            <span className="person-avatar">{person.initials}</span>
+                            <span className="directory-person-copy">
+                              <strong>{person.name}</strong>
+                              <span>{getEmployeeRoleLabel(person.role)}</span>
+                            </span>
+                            <Icon name="chevron" size={16} />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ))}
+              </div>
+            ) : (
+              <p className="no-schedule-message">
+                {query ? `No encontramos personas que coincidan con “${query}”.` : "No hay personal registrado en esta semana."}
+              </p>
+            )}
+          </div>
+
+          <section className="directory-selected" id={selectedDetailsId} aria-live="polite">
+            {selectedEmployee && schedule ? (
+              <>
+                <div className="directory-selected-heading">
+                  <span className="person-avatar">{selectedEmployee.initials}</span>
+                  <div className="person-copy">
+                    <strong>{selectedEmployee.name}</strong>
+                    <span>{getEmployeeRoleLabel(selectedEmployee.role)} · {formatScheduleRange(schedule)}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="directory-close"
+                    aria-label="Cerrar horario seleccionado"
+                    onClick={() => setSelectedEmployeeId(null)}
+                  >
+                    <Icon name="close" size={16} />
+                  </button>
+                </div>
+                {renderAgenda(selectedEmployee, true)}
+              </>
+            ) : (
+              <p className="directory-placeholder">
+                Selecciona a una persona del directorio para consultar su horario.
+              </p>
+            )}
+          </section>
+        </div>
+      </section>
     );
   }
 
@@ -1264,7 +1375,7 @@ export default function Home() {
                           <div className="person-copy">
                             <strong>{linkedEmployee.fullName}</strong>
                             <span>
-                              {linkedEmployee.role ?? employee?.role ?? "Personal"} · {formatScheduleRange(schedule)}
+                              {getEmployeeRoleLabel(linkedEmployee.role ?? employee?.role ?? "Personal")} · {formatScheduleRange(schedule)}
                             </span>
                           </div>
                           <span className="linked-pill">Cuenta vinculada</span>
@@ -1326,7 +1437,9 @@ export default function Home() {
                     </article>
                   </section>
 
-                  <section className="schedule-card" id="personal">
+                  {canViewTeam && renderEmployeeDirectory()}
+
+                  <section className="schedule-card" id="team-schedule">
                     <div className="schedule-heading">
                       <div>
                         <h2>Turnos del equipo</h2>
@@ -1371,7 +1484,7 @@ export default function Home() {
                                   <div className="person-avatar">{person.initials}</div>
                                   <div className="person-copy">
                                     <strong>{person.name}</strong>
-                                    <span>{person.role}</span>
+                                    <span>{getEmployeeRoleLabel(person.role)}</span>
                                   </div>
                                 </td>
                                 {days.map((day) => {
@@ -1513,7 +1626,7 @@ export default function Home() {
                       <strong>{formatScheduleRange(schedule)}</strong>
                       <span>
                         {schedule
-                          ? `${schedule.branch_name} · ${linkedEmployee?.role ?? employee?.role ?? ROLE_LABELS[effectiveRole]}`
+                          ? `${schedule.branch_name} · ${getEmployeeRoleLabel(linkedEmployee?.role ?? employee?.role ?? ROLE_LABELS[effectiveRole])}`
                           : "Tu horario está por publicarse"}
                       </span>
                     </section>
@@ -1554,43 +1667,7 @@ export default function Home() {
                       )}
                     </section>
 
-                    <section className="mobile-search-card" id="mobile-other-search">
-                      <span className="search-card-icon"><Icon name="search" size={17} /></span>
-                      <h2>¿Buscas a alguien más?</h2>
-                      <p>Consulta el horario de otra persona del equipo.</p>
-                      <form className="lookup-form" onSubmit={handleLookupSubmit}>
-                        <label className="lookup-input">
-                          <Icon name="search" size={17} />
-                          <input value={lookupInput} onChange={(event) => setLookupInput(event.target.value)} placeholder="Nombre de la persona" aria-label="Buscar horario de otra persona" required />
-                        </label>
-                        <button className="primary-button" type="submit" disabled={scheduleLoading || !schedule}>
-                          Buscar
-                        </button>
-                      </form>
-                      {lookupMessage && <p className="form-message lookup-message" role="alert">{lookupMessage}</p>}
-                      {otherEmployee && (
-                        <div className="other-person-result">
-                          <div className="other-result-heading">
-                            <span className="person-avatar">{otherEmployee.initials}</span>
-                            <div className="person-copy">
-                              <strong>{otherEmployee.name}</strong>
-                              <span>{otherEmployee.role} · Su agenda semanal</span>
-                            </div>
-                            <button
-                              type="button"
-                              aria-label="Cerrar horario de otra persona"
-                              onClick={() => {
-                                setOtherEmployee(null);
-                                setLookupInput("");
-                              }}
-                            >
-                              <Icon name="close" size={16} />
-                            </button>
-                          </div>
-                          {schedule && renderAgenda(otherEmployee, true)}
-                        </div>
-                      )}
-                    </section>
+                    {canViewTeam && renderEmployeeDirectory(true)}
                     <p className="mobile-data-note">
                       <Icon name="lock" size={13} /> Tu horario se muestra según tu cuenta vinculada en Supabase; el PDF original no se abre en esta vista.
                     </p>
@@ -1618,11 +1695,11 @@ export default function Home() {
                 className="mobile-tab"
                 onClick={() => {
                   setActiveSection("schedules");
-                  setTimeout(() => document.getElementById("mobile-other-search")?.scrollIntoView({ behavior: "smooth" }), 50);
+                  setTimeout(() => document.getElementById("mobile-personal")?.scrollIntoView({ behavior: "smooth" }), 50);
                 }}
               >
-                <Icon name="search" size={18} />
-                Buscar
+                <Icon name="users" size={18} />
+                Personal
               </button>
             )}
             <button
