@@ -122,6 +122,35 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -.75px; font-weight: 680; }
 .view-all { padding: 5px 0; border: 0; display: flex; align-items: center; gap: 5px; background: none; color: #b40f2b; font-size: 9px; font-weight: 650; }
 .page-footer { padding: 17px 2px 0; display: flex; justify-content: space-between; gap: 10px; color: #929b94; font-size: 9px; }
 
+.employee-directory { scroll-margin-top: 20px; }
+.directory-heading { flex-wrap: wrap; }
+.directory-search { width: min(100%, 250px); }
+.directory-layout { padding: 0 18px 18px; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(280px, .9fr); align-items: start; gap: 16px; }
+.directory-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px 12px; }
+.directory-group h3 { margin: 0 0 6px; padding-bottom: 5px; border-bottom: 1px solid #eef0ee; color: #a50e27; font-size: 10px; }
+.directory-group ul { margin: 0; padding: 0; list-style: none; }
+.directory-group li + li { margin-top: 4px; }
+.directory-person { width: 100%; min-width: 0; padding: 7px; border: 1px solid transparent; border-radius: 6px; display: flex; align-items: center; gap: 8px; background: transparent; text-align: left; }
+.directory-person:hover, .directory-person.selected { border-color: #f0d7dc; background: #fff7f8; }
+.directory-person > svg { margin-left: auto; flex: 0 0 auto; color: #9aa29c; }
+.directory-person .person-avatar { width: 29px; height: 29px; flex-basis: 29px; }
+.directory-person-copy { min-width: 0; display: grid; gap: 3px; }
+.directory-person-copy strong { overflow: hidden; color: #374139; font-size: 10px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.directory-person-copy span { color: #89928c; font-size: 9px; }
+.directory-selected { min-width: 0; padding: 12px; border: 1px solid #e8ece8; border-radius: 7px; background: #fafbfa; scroll-margin-top: 18px; }
+.directory-selected-heading { margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
+.directory-selected-heading .person-avatar { width: 29px; height: 29px; flex-basis: 29px; }
+.directory-selected-heading .person-copy strong { font-size: 10px; }
+.directory-selected-heading .person-copy span { font-size: 9px; }
+.directory-close { width: 27px; height: 27px; margin-left: auto; padding: 0; border: 0; border-radius: 5px; display: grid; place-items: center; background: #f0f2f0; color: #768178; }
+.directory-selected .agenda-list { overflow: hidden; border: 1px solid #eaeeea; border-radius: 6px; background: #fff; }
+.directory-selected .agenda-day { min-height: 51px; padding: 6px 8px; gap: 8px; }
+.directory-selected .agenda-date { width: 34px; min-height: 36px; flex: 0 0 34px; }
+.directory-selected .agenda-event { gap: 3px; }
+.directory-selected .agenda-event strong, .directory-selected .agenda-event span { font-size: 9px; }
+.directory-selected .agenda-status { padding: 4px 6px; font-size: 7px; }
+.directory-placeholder { margin: 0; color: #87918a; font-size: 10px; line-height: 1.6; }
+
 .modal-backdrop { position: fixed; inset: 0; z-index: 10; padding: 20px; display: grid; place-items: center; background: rgb(26 37 29 / 52%); }
 .upload-modal { width: min(100%, 920px); max-height: 92vh; position: relative; overflow-y: auto; border-radius: 11px; padding: 25px; background: #fff; box-shadow: 0 20px 70px rgb(22 37 27 / 22%); }
 .modal-close { width: 31px; height: 31px; position: absolute; top: 17px; right: 17px; border: 0; border-radius: 6px; display: grid; place-items: center; background: #f5f7f5; color: #758078; }
@@ -300,6 +329,16 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -.75px; font-weight: 680; }
   .mobile-section-heading h2 { font-size: 14px; }
   .mobile-section-heading p { font-size: 9px; }
   .mobile-section-heading .text-button { padding: 6px 10px; }
+  .employee-directory.mobile-directory { margin: 0 0 20px; }
+  .mobile-directory .directory-heading { min-height: 0; padding: 14px; align-items: stretch; flex-direction: column; gap: 11px; }
+  .mobile-directory .directory-heading h2 { font-size: 13px; }
+  .mobile-directory .directory-heading p { font-size: 9px; }
+  .mobile-directory .directory-search { width: 100%; }
+  .mobile-directory .directory-layout { padding: 0 14px 14px; grid-template-columns: minmax(0, 1fr); gap: 11px; }
+  .mobile-directory .directory-groups { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .mobile-directory .directory-selected { order: -1; padding: 10px; }
+  .mobile-directory .directory-selected .agenda-day { min-height: 53px; }
+  .mobile-directory .directory-selected .agenda-date { width: 34px; min-height: 36px; }
   .mobile-agenda-section { margin-bottom: 23px; }
   .mobile-agenda-section .agenda-list, .other-person-result .agenda-list { overflow: hidden; border: 1px solid #eaeeea; border-radius: 8px; background: #fff; }
   .mobile-agenda-section .agenda-day { min-height: 61px; padding: 8px 10px; gap: 10px; }
