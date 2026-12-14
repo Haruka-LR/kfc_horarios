@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { authorizeScheduleAdmin } from "@/lib/schedule-admin";
-import { parseSchedulePdf } from "@/lib/schedule-parser";
-import { getSafePdfFilename, getSafeStorageFolder, readSchedulePdf } from "@/lib/schedule-upload";
+import { getSafePdfFilename, getSafeStorageFolder, parseScheduleUpload, readScheduleUpload } from "@/lib/schedule-upload";
 
 export async function POST(request: Request) {
   const authorization = await authorizeScheduleAdmin(request);
@@ -17,22 +16,12 @@ export async function POST(request: Request) {
     return Response.json({ error: "Confirma la vista previa antes de publicar." }, { status: 400 });
   }
 
-  let upload;
-  try {
-    upload = await readSchedulePdf(formData);
-  } catch {
-    return Response.json({ error: "No se pudo leer el PDF seleccionado." }, { status: 400 });
-  }
+  const upload = await readScheduleUpload(formData);
   if ("error" in upload) return Response.json({ error: upload.error }, { status: upload.status });
 
-  let schedule;
-  try {
-    schedule = await parseSchedulePdf(upload.bytes);
-  } catch (error: unknown) {
-    return Response.json({
-      error: error instanceof Error ? error.message : "No se pudo interpretar el PDF.",
-    }, { status: 422 });
-  }
+  const parsedUpload = await parseScheduleUpload(upload);
+  if ("error" in parsedUpload) return Response.json({ error: parsedUpload.error }, { status: parsedUpload.status });
+  const { schedule, file, bytes } = parsedUpload;
 
   const { data: bucket, error: bucketError } = await authorization.adminClient.storage.getBucket("schedules");
   if (bucketError || !bucket) {
@@ -60,12 +49,12 @@ export async function POST(request: Request) {
     }, { status: 409 });
   }
 
-  const safeFilename = getSafePdfFilename(upload.file.name);
+  const safeFilename = getSafePdfFilename(file.name);
   const folder = getSafeStorageFolder(schedule.branchName);
   const storagePath = `${folder}/${schedule.weekStartDate}/${randomUUID()}_${safeFilename}`;
   const { error: storageError } = await authorization.adminClient.storage
     .from("schedules")
-    .upload(storagePath, Buffer.from(upload.bytes), { contentType: "application/pdf", upsert: false });
+    .upload(storagePath, Buffer.from(bytes), { contentType: "application/pdf", upsert: false });
   if (storageError) {
     return Response.json({ error: `No se pudo subir el PDF a Storage: ${storageError.message}` }, { status: 502 });
   }
