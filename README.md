@@ -13,7 +13,7 @@ Abre [http://localhost:3000](http://localhost:3000). Las consultas requieren una
 
 ## Supabase
 
-1. En Supabase, abre **SQL Editor**, copia [`supabase/schema.sql`](./supabase/schema.sql) y pulsa **Run**. Si ya ejecutaste una versión anterior, vuelve a ejecutarlo para agregar las columnas, permisos del servidor y la función de publicación.
+1. En Supabase, abre **SQL Editor**, copia [`supabase/schema.sql`](./supabase/schema.sql) y pulsa **Run**. Si ya ejecutaste una versión anterior, vuelve a ejecutarlo para agregar las columnas, permisos del servidor, la función de publicación y la tabla de roles (`user_roles`).
 2. En **Authentication → Providers**, habilita Email. En **Authentication → URL Configuration**, configura `http://localhost:3000` y agrega el dominio de Vercel como URL de redirección.
 3. En **Storage**, crea o conserva el bucket `schedules` como **privado**.
 4. Copia las variables de [`.env.example`](./.env.example) a `.env.local` (o al `.env` local que ya use el proyecto). Obtén la URL y la clave publicable en **Project Settings → API Keys**. La clave secreta de servidor también está en esa sección; nunca la pongas en una variable `NEXT_PUBLIC_`, en el navegador ni en Git.
@@ -31,7 +31,7 @@ Consulta la guía completa en [`docs/PERMISOS_Y_USUARIOS.md`](./docs/PERMISOS_Y_
 
 ## Vercel
 
-En **Project → Settings → Environment Variables**, agrega las cuatro variables de [`.env.example`](./.env.example) a los entornos necesarios y vuelve a desplegar. Configura Node.js **22.13 o superior** para PDF.js. No subas `.env` al repositorio.
+En **Project → Settings → Environment Variables**, agrega las variables de [`.env.example`](./.env.example) (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SERVICE_ROLE_KEY`) a los entornos necesarios y vuelve a desplegar. Configura Node.js **22.13 o superior** para PDF.js. No subas `.env` al repositorio.
 
 ## Pendiente
 
