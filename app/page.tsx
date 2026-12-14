@@ -148,7 +148,8 @@ function formatPreviewDay(value: string) {
 }
 
 function formatShiftTime(shift: EmployeeShift) {
-  return `${shift.startTime?.slice(0, 5) ?? "—"} – ${shift.endTime?.slice(0, 5) ?? "—"}`;
+  const timeRange = `${shift.startTime?.slice(0, 5) ?? "—"} – ${shift.endTime?.slice(0, 5) ?? "—"}`;
+  return shift.dayLabel ? `${timeRange} · ${shift.dayLabel}` : timeRange;
 }
 
 function formatDateTime(value: string | null) {
@@ -1579,7 +1580,9 @@ export default function Home() {
                           <td>{person.fullName}</td>
                           {person.shifts.map((shift) => (
                             <td key={`${person.fullName}-${shift.workDate}`}>
-                              {shift.isDayOff ? shift.dayLabel ?? "Descanso" : `${shift.startTime} – ${shift.endTime}`}
+                              {shift.isDayOff
+                                ? shift.dayLabel ?? "Descanso"
+                                : `${shift.startTime} – ${shift.endTime}${shift.dayLabel ? ` · ${shift.dayLabel}` : ""}`}
                             </td>
                           ))}
                         </tr>
