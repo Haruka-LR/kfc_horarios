@@ -21,6 +21,9 @@ create table if not exists public.employees (
 create index if not exists employees_full_name_lower_idx
   on public.employees (lower(full_name));
 
+create index if not exists employees_auth_user_id_idx
+  on public.employees (auth_user_id);
+
 create table if not exists public.shifts (
   id uuid primary key default gen_random_uuid(),
   schedule_id uuid not null references public.schedules (id) on delete cascade,
@@ -36,24 +39,231 @@ create table if not exists public.shifts (
 
 alter table public.shifts add column if not exists day_label text;
 
+create table if not exists public.user_profiles (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  email text,
+  full_name text,
+  app_role text not null default 'employee' check (app_role in ('admin', 'manager', 'employee')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create or replace function public.sync_user_profile_from_auth()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_full_name text;
+begin
+  v_full_name := nullif(trim(coalesce(new.raw_user_meta_data ->> 'full_name', '')), '');
+  insert into public.user_profiles (user_id, email, full_name, app_role)
+  values (new.id, lower(new.email), v_full_name, 'employee')
+  on conflict (user_id) do update
+    set email = excluded.email,
+        full_name = coalesce(excluded.full_name, public.user_profiles.full_name),
+        updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_profile_sync on auth.users;
+create trigger on_auth_user_profile_sync
+  after insert or update of email, raw_user_meta_data on auth.users
+  for each row
+  execute function public.sync_user_profile_from_auth();
+
+-- Backfill de cuentas existentes en auth.users
+insert into public.user_profiles (user_id, email, full_name, app_role)
+select
+  u.id,
+  lower(u.email),
+  nullif(trim(coalesce(u.raw_user_meta_data ->> 'full_name', '')), ''),
+  'employee'
+from auth.users u
+on conflict (user_id) do update
+  set email = excluded.email,
+      full_name = coalesce(excluded.full_name, public.user_profiles.full_name);
+
+-- Helpers de roles y vínculo para políticas RLS (sin recursión)
+create or replace function public.current_app_role()
+returns text
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select up.app_role
+  from public.user_profiles up
+  where up.user_id = auth.uid()
+  limit 1;
+$$;
+
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select coalesce(public.current_app_role() = 'admin', false);
+$$;
+
+create or replace function public.is_manager_or_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select coalesce(public.current_app_role() in ('admin', 'manager'), false);
+$$;
+
+create or replace function public.has_linked_employee()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select exists (
+    select 1
+    from public.employees e
+    where e.auth_user_id = auth.uid()
+  );
+$$;
+
+create or replace function public.can_read_schedules()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select public.is_manager_or_admin() or public.has_linked_employee();
+$$;
+
 alter table public.schedules enable row level security;
 alter table public.employees enable row level security;
 alter table public.shifts enable row level security;
+alter table public.user_profiles enable row level security;
 
 drop policy if exists "Authenticated users can view schedules" on public.schedules;
-create policy "Authenticated users can view schedules"
-  on public.schedules for select to authenticated using (true);
+drop policy if exists "Authorized users can view schedules" on public.schedules;
+create policy "Authorized users can view schedules"
+  on public.schedules for select to authenticated
+  using (public.can_read_schedules());
 
 drop policy if exists "Authenticated users can view employees" on public.employees;
-create policy "Authenticated users can view employees"
-  on public.employees for select to authenticated using (true);
+drop policy if exists "Authorized users can view employees" on public.employees;
+create policy "Authorized users can view employees"
+  on public.employees for select to authenticated
+  using (public.can_read_schedules());
 
 drop policy if exists "Authenticated users can view shifts" on public.shifts;
-create policy "Authenticated users can view shifts"
-  on public.shifts for select to authenticated using (true);
+drop policy if exists "Authorized users can view shifts" on public.shifts;
+create policy "Authorized users can view shifts"
+  on public.shifts for select to authenticated
+  using (public.can_read_schedules());
 
-grant select on public.schedules, public.employees, public.shifts to authenticated;
-grant select on public.schedules to service_role;
+drop policy if exists "Users can view own profile or admins view all" on public.user_profiles;
+create policy "Users can view own profile or admins view all"
+  on public.user_profiles for select to authenticated
+  using (user_id = auth.uid() or public.is_admin());
+
+revoke all on public.schedules, public.employees, public.shifts, public.user_profiles from public, anon;
+grant select on public.schedules, public.employees, public.shifts, public.user_profiles to authenticated;
+grant select, insert, update, delete on public.schedules, public.employees, public.shifts, public.user_profiles to service_role;
+
+revoke all on function public.current_app_role() from public, anon;
+grant execute on function public.current_app_role() to authenticated, service_role;
+revoke all on function public.is_admin() from public, anon;
+grant execute on function public.is_admin() to authenticated, service_role;
+revoke all on function public.is_manager_or_admin() from public, anon;
+grant execute on function public.is_manager_or_admin() to authenticated, service_role;
+revoke all on function public.has_linked_employee() from public, anon;
+grant execute on function public.has_linked_employee() to authenticated, service_role;
+revoke all on function public.can_read_schedules() from public, anon;
+grant execute on function public.can_read_schedules() to authenticated, service_role;
+
+-- RPCs seguras para auto-vinculación de empleado
+create or replace function public.list_unclaimed_employees()
+returns table (id uuid, full_name text, role text)
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'Debes iniciar sesión para consultar perfiles disponibles.';
+  end if;
+
+  return query
+  select e.id, e.full_name, e.role
+  from public.employees e
+  where e.auth_user_id is null
+  order by e.full_name;
+end;
+$$;
+
+create or replace function public.claim_employee_profile(p_employee_id uuid)
+returns table (id uuid, full_name text, role text, auth_user_id uuid)
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_existing_id uuid;
+begin
+  if v_uid is null then
+    raise exception 'Debes iniciar sesión para vincular tu perfil.';
+  end if;
+
+  select e.id into v_existing_id
+  from public.employees e
+  where e.auth_user_id = v_uid
+  limit 1;
+
+  if v_existing_id is not null then
+    if v_existing_id = p_employee_id then
+      return query
+      select e.id, e.full_name, e.role, e.auth_user_id
+      from public.employees e
+      where e.id = v_existing_id;
+      return;
+    end if;
+    raise exception 'Tu cuenta ya está vinculada a otro empleado. Solicita al administrador un cambio.';
+  end if;
+
+  insert into public.user_profiles (user_id, email, full_name, app_role)
+  select u.id, lower(u.email), nullif(trim(coalesce(u.raw_user_meta_data ->> 'full_name', '')), ''), 'employee'
+  from auth.users u
+  where u.id = v_uid
+  on conflict (user_id) do nothing;
+
+  update public.employees e
+  set auth_user_id = v_uid
+  where e.id = p_employee_id
+    and e.auth_user_id is null
+  returning e.id, e.full_name, e.role, e.auth_user_id
+  into id, full_name, role, auth_user_id;
+
+  if id is null then
+    raise exception 'Este perfil de empleado no existe o ya fue vinculado a otra cuenta.';
+  end if;
+
+  return next;
+end;
+$$;
+
+revoke all on function public.list_unclaimed_employees() from public, anon;
+grant execute on function public.list_unclaimed_employees() to authenticated;
+
+revoke all on function public.claim_employee_profile(uuid) from public, anon;
+grant execute on function public.claim_employee_profile(uuid) to authenticated;
 
 create or replace function public.publish_schedule(
   p_branch_name text,

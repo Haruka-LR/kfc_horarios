@@ -1,14 +1,45 @@
 "use client";
 
-import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Lottie } from "lottie-react";
 import Link from "next/link";
 import type { Session } from "@supabase/supabase-js";
+import {
+  AdminUsersPanel,
+  ClaimEmployeePanel,
+  PermissionMatrixSection,
+  RoleBadge,
+  type AccessContextData,
+  type AdminEmployeeRecord,
+  type AdminUserRecord,
+  type UnclaimedEmployee,
+} from "@/components/AccessPanels";
+import { ROLE_LABELS } from "@/lib/rbac";
 import scheduleAnimation from "@/lib/schedule-animation.json";
+import { MAX_SCHEDULE_PDF_BYTES } from "@/lib/schedule-constants";
 import type { ParsedSchedule } from "@/lib/schedule-parser";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 
-type IconName = "grid" | "users" | "clock" | "settings" | "upload" | "chevron" | "search" | "calendar" | "file" | "check" | "arrow" | "close" | "user" | "lock" | "mail" | "eye" | "eyeOff";
+type IconName =
+  | "grid"
+  | "users"
+  | "clock"
+  | "settings"
+  | "upload"
+  | "chevron"
+  | "search"
+  | "calendar"
+  | "file"
+  | "check"
+  | "arrow"
+  | "close"
+  | "user"
+  | "lock"
+  | "mail"
+  | "eye"
+  | "eyeOff"
+  | "shield";
+
 type Employee = {
   id: string;
   name: string;
@@ -36,15 +67,7 @@ type ScheduleRequestResponse = {
   weekEndDate?: string;
   cleanupWarning?: string;
 };
-type AdminRole = {
-  id: string;
-  userId: string;
-  email: string | null;
-  active: boolean;
-  grantedBy: string | null;
-  createdAt: string;
-  updatedAt: string;
-};
+type AppSection = "schedules" | "admin" | "permissions";
 
 function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   const paths: Record<IconName, React.ReactNode> = {
@@ -65,9 +88,24 @@ function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
     mail: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" /></>,
     eye: <><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /></>,
     eyeOff: <><path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8" /><path d="M9.9 5.2A10 10 0 0 1 12 5c6.5 0 10 7 10 7a14 14 0 0 1-3.1 3.8M6.2 6.2C3.5 8 2 12 2 12s3.5 7 10 7c1.3 0 2.5-.3 3.5-.8" /></>,
+    shield: <><path d="M12 3 5 6v6c0 5 3.4 8.7 7 10 3.6-1.3 7-5 7-10V6l-7-3Z" /><path d="m9.5 12 1.8 1.8L15 10" /></>,
   };
 
-  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
+  return (
+    <svg
+      aria-hidden="true"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {paths[name]}
+    </svg>
+  );
 }
 
 function normalizeName(name: string) {
@@ -110,7 +148,8 @@ function formatPreviewDay(value: string) {
 }
 
 function formatShiftTime(shift: EmployeeShift) {
-  return `${shift.startTime?.slice(0, 5) ?? "—"} – ${shift.endTime?.slice(0, 5) ?? "—"}`;
+  const timeRange = `${shift.startTime?.slice(0, 5) ?? "—"} – ${shift.endTime?.slice(0, 5) ?? "—"}`;
+  return shift.dayLabel ? `${timeRange} · ${shift.dayLabel}` : timeRange;
 }
 
 function formatDateTime(value: string | null) {
@@ -120,19 +159,6 @@ function formatDateTime(value: string | null) {
 
 function getInitials(name: string) {
   return name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toLocaleUpperCase("es") ?? "").join("");
-}
-
-function subscribeToSavedName(onChange: () => void) {
-  window.addEventListener("storage", onChange);
-  window.addEventListener("turno-profile-change", onChange);
-  return () => {
-    window.removeEventListener("storage", onChange);
-    window.removeEventListener("turno-profile-change", onChange);
-  };
-}
-
-function getSavedName() {
-  return window.localStorage.getItem("turno.employeeName");
 }
 
 type AuthMode = "sign-in" | "sign-up";
@@ -179,45 +205,139 @@ function AuthScreen({
   return (
     <main className="auth-page">
       <section className="auth-showcase">
-        <Link className="auth-brand" href="/" aria-label="Turno, inicio"><span className="brand-mark">T</span><span><strong>turno</strong><small>HORARIOS DE EQUIPO</small></span></Link>
+        <Link className="auth-brand" href="/" aria-label="Turno, inicio">
+          <span className="brand-mark">T</span>
+          <span>
+            <strong>turno</strong>
+            <small>HORARIOS DE EQUIPO</small>
+          </span>
+        </Link>
         <div className="auth-showcase-copy">
-          <span className="auth-kicker"><span /> TU SEMANA, EN ORDEN</span>
-          <h1>Tu horario,<br />siempre a la mano.</h1>
+          <span className="auth-kicker">
+            <span /> TU SEMANA, EN ORDEN
+          </span>
+          <h1>
+            Tu horario,
+            <br />
+            siempre a la mano.
+          </h1>
           <p>Entra para revisar tus turnos, tu agenda y los horarios del equipo desde el celular o la computadora.</p>
         </div>
-        <div className="auth-animation"><Lottie src={scheduleAnimation} loop autoplay aria-hidden="true" /></div>
-        <div className="auth-feature"><span className="auth-feature-icon"><Icon name="calendar" size={17} /></span><span><strong>Todo tu equipo, una semana a la vez</strong><small>Sin tener que buscar entre archivos PDF.</small></span><Icon name="arrow" size={16} /></div>
-        <div className="auth-showcase-footer"><span>Simple, claro y siempre actualizado.</span><span>Acceso para el equipo</span></div>
+        <div className="auth-animation">
+          <Lottie src={scheduleAnimation} loop autoplay aria-hidden="true" />
+        </div>
+        <div className="auth-feature">
+          <span className="auth-feature-icon">
+            <Icon name="calendar" size={17} />
+          </span>
+          <span>
+            <strong>Todo tu equipo, una semana a la vez</strong>
+            <small>Sin tener que buscar entre archivos PDF.</small>
+          </span>
+          <Icon name="arrow" size={16} />
+        </div>
+        <div className="auth-showcase-footer">
+          <span>Simple, claro y siempre actualizado.</span>
+          <span>Acceso para el equipo</span>
+        </div>
       </section>
 
       <section className="auth-panel">
         <div className="auth-card">
-          <span className="auth-mobile-brand"><span className="brand-mark">T</span><strong>turno</strong></span>
+          <span className="auth-mobile-brand">
+            <span className="brand-mark">T</span>
+            <strong>turno</strong>
+          </span>
           <div className="auth-card-heading">
             <span className="auth-card-eyebrow">{mode === "sign-up" ? "ÚNETE AL EQUIPO" : "BIENVENIDO DE NUEVO"}</span>
             <h2>{mode === "sign-up" ? "Crea tu cuenta" : "Inicia sesión"}</h2>
-            <p>{mode === "sign-up" ? "Regístrate con tu correo para consultar los horarios." : "Entra para ver tu agenda semanal."}</p>
+            <p>{mode === "sign-up" ? "Regístrate con tu correo para vincular tu perfil y ver tus horarios." : "Entra para ver tu agenda semanal."}</p>
           </div>
 
           <div className="auth-mode-switch" role="tablist" aria-label="Tipo de acceso">
-            <button type="button" role="tab" aria-selected={mode === "sign-in"} className={mode === "sign-in" ? "selected" : ""} onClick={() => onModeChange("sign-in")}>Iniciar sesión</button>
-            <button type="button" role="tab" aria-selected={mode === "sign-up"} className={mode === "sign-up" ? "selected" : ""} onClick={() => onModeChange("sign-up")}>Crear cuenta</button>
+            <button type="button" role="tab" aria-selected={mode === "sign-in"} className={mode === "sign-in" ? "selected" : ""} onClick={() => onModeChange("sign-in")}>
+              Iniciar sesión
+            </button>
+            <button type="button" role="tab" aria-selected={mode === "sign-up"} className={mode === "sign-up" ? "selected" : ""} onClick={() => onModeChange("sign-up")}>
+              Crear cuenta
+            </button>
           </div>
 
           <form className="auth-form" onSubmit={handleSubmit}>
-            {mode === "sign-up" && <label className="auth-field"><span>Nombre completo</span><span className="auth-input-wrap"><Icon name="user" size={17} /><input value={fullName} onChange={(event) => setFullName(event.target.value)} autoComplete="name" placeholder="Como aparece en tu horario" required /></span></label>}
-            <label className="auth-field"><span>Correo electrónico</span><span className="auth-input-wrap"><Icon name="mail" size={17} /><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" placeholder="nombre@correo.com" required /></span></label>
-            <label className="auth-field"><span>Contraseña</span><span className="auth-input-wrap"><Icon name="lock" size={17} /><input type={showPassword ? "text" : "password"} value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={mode === "sign-up" ? "new-password" : "current-password"} minLength={8} placeholder={mode === "sign-up" ? "Mínimo 8 caracteres" : "Tu contraseña"} required /><button className="show-password" type="button" aria-label={showPassword ? "Ocultar contraseña" : "Mostrar contraseña"} onClick={() => setShowPassword(!showPassword)}><Icon name={showPassword ? "eyeOff" : "eye"} size={16} /></button></span></label>
-            {mode === "sign-up" && <label className="auth-field"><span>Confirma tu contraseña</span><span className="auth-input-wrap"><Icon name="lock" size={17} /><input type={showPassword ? "text" : "password"} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" minLength={8} placeholder="Vuelve a escribirla" required /></span>{confirmPassword && password !== confirmPassword && <small className="auth-field-error">Las contraseñas no coinciden.</small>}</label>}
+            {mode === "sign-up" && (
+              <label className="auth-field">
+                <span>Nombre completo</span>
+                <span className="auth-input-wrap">
+                  <Icon name="user" size={17} />
+                  <input value={fullName} onChange={(event) => setFullName(event.target.value)} autoComplete="name" placeholder="Como aparece en tu horario" required />
+                </span>
+              </label>
+            )}
+            <label className="auth-field">
+              <span>Correo electrónico</span>
+              <span className="auth-input-wrap">
+                <Icon name="mail" size={17} />
+                <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" placeholder="nombre@correo.com" required />
+              </span>
+            </label>
+            <label className="auth-field">
+              <span>Contraseña</span>
+              <span className="auth-input-wrap">
+                <Icon name="lock" size={17} />
+                <input
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  autoComplete={mode === "sign-up" ? "new-password" : "current-password"}
+                  minLength={8}
+                  placeholder={mode === "sign-up" ? "Mínimo 8 caracteres" : "Tu contraseña"}
+                  required
+                />
+                <button className="show-password" type="button" aria-label={showPassword ? "Ocultar contraseña" : "Mostrar contraseña"} onClick={() => setShowPassword(!showPassword)}>
+                  <Icon name={showPassword ? "eyeOff" : "eye"} size={16} />
+                </button>
+              </span>
+            </label>
+            {mode === "sign-up" && (
+              <label className="auth-field">
+                <span>Confirma tu contraseña</span>
+                <span className="auth-input-wrap">
+                  <Icon name="lock" size={17} />
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    value={confirmPassword}
+                    onChange={(event) => setConfirmPassword(event.target.value)}
+                    autoComplete="new-password"
+                    minLength={8}
+                    placeholder="Vuelve a escribirla"
+                    required
+                  />
+                </span>
+                {confirmPassword && password !== confirmPassword && <small className="auth-field-error">Las contraseñas no coinciden.</small>}
+              </label>
+            )}
 
             {error && <p className="auth-feedback auth-feedback-error" role="alert">{error}</p>}
             {notice && <p className="auth-feedback auth-feedback-success" role="status">{notice}</p>}
             {!configured && <p className="auth-feedback auth-feedback-error" role="alert">Falta configurar Supabase en el archivo .env de la raíz del proyecto.</p>}
             {loading && <p className="auth-loading-note" role="status"><span className="auth-loading-dot" /> Revisando tu sesión…</p>}
-            <button type="submit" className="auth-submit" disabled={!configured || loading || busy || (mode === "sign-up" && password !== confirmPassword)}>{busy ? <><span className="button-spinner" /> Procesando…</> : mode === "sign-up" ? "Crear cuenta" : "Entrar a mi horario"}<Icon name="arrow" size={16} /></button>
+            <button type="submit" className="auth-submit" disabled={!configured || loading || busy || (mode === "sign-up" && password !== confirmPassword)}>
+              {busy ? (
+                <>
+                  <span className="button-spinner" /> Procesando…
+                </>
+              ) : mode === "sign-up" ? (
+                "Crear cuenta"
+              ) : (
+                "Entrar a mi horario"
+              )}
+              <Icon name="arrow" size={16} />
+            </button>
           </form>
 
-          <p className="auth-privacy"><Icon name="lock" size={13} /> Tu cuenta protege el acceso a los horarios del equipo.</p>
+          <p className="auth-privacy">
+            <Icon name="lock" size={13} /> Tu cuenta protege el acceso a los horarios del equipo.
+          </p>
           {mode === "sign-up" && <p className="auth-confirm-note">Puede que Supabase te pida confirmar el correo antes de iniciar sesión.</p>}
         </div>
         <footer className="auth-panel-footer">¿Problemas para entrar? Consulta con el administrador de tu sucursal.</footer>
@@ -228,13 +348,28 @@ function AuthScreen({
 
 export default function Home() {
   const hasSupabaseConfig = Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY);
-  const supabase = useMemo(() => hasSupabaseConfig ? getSupabaseBrowserClient() : null, [hasSupabaseConfig]);
+  const supabase = useMemo(() => (hasSupabaseConfig ? getSupabaseBrowserClient() : null), [hasSupabaseConfig]);
+
   const [session, setSession] = useState<Session | null>(null);
   const [authLoading, setAuthLoading] = useState(hasSupabaseConfig);
   const [authBusy, setAuthBusy] = useState(false);
   const [authMode, setAuthMode] = useState<AuthMode>("sign-in");
   const [authError, setAuthError] = useState("");
   const [authNotice, setAuthNotice] = useState("");
+
+  const [accessContext, setAccessContext] = useState<AccessContextData | null>(null);
+  const [accessLoading, setAccessLoading] = useState(false);
+  const [accessError, setAccessError] = useState("");
+  const [accessRefresh, setAccessRefresh] = useState(0);
+
+  const [unclaimedEmployees, setUnclaimedEmployees] = useState<UnclaimedEmployee[]>([]);
+  const [unclaimedLoading, setUnclaimedLoading] = useState(false);
+  const [claimBusy, setClaimBusy] = useState(false);
+  const [claimError, setClaimError] = useState("");
+  const [claimNotice, setClaimNotice] = useState("");
+
+  const [activeSection, setActiveSection] = useState<AppSection>("schedules");
+
   const fileInput = useRef<HTMLInputElement>(null);
   const [showUploader, setShowUploader] = useState(false);
   const [selectedPdf, setSelectedPdf] = useState<File | null>(null);
@@ -242,70 +377,83 @@ export default function Home() {
   const [uploadPreview, setUploadPreview] = useState<SchedulePreview | null>(null);
   const [uploadMessage, setUploadMessage] = useState("");
   const [uploadNotice, setUploadNotice] = useState("");
+
   const [query, setQuery] = useState("");
-  const [nameInput, setNameInput] = useState("");
-  const [nameMessage, setNameMessage] = useState("");
   const [lookupInput, setLookupInput] = useState("");
   const [otherEmployee, setOtherEmployee] = useState<Employee | null>(null);
   const [lookupMessage, setLookupMessage] = useState("");
+
   const [schedule, setSchedule] = useState<Schedule | null>(null);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [scheduleLoading, setScheduleLoading] = useState(false);
   const [scheduleError, setScheduleError] = useState("");
   const [scheduleRefresh, setScheduleRefresh] = useState(0);
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [adminCurrentUserId, setAdminCurrentUserId] = useState<string | null>(null);
-  const [showAdminPanel, setShowAdminPanel] = useState(false);
-  const [adminRoles, setAdminRoles] = useState<AdminRole[]>([]);
-  const [adminRolesLoading, setAdminRolesLoading] = useState(false);
-  const [adminRolesError, setAdminRolesError] = useState("");
-  const [adminRolesNotice, setAdminRolesNotice] = useState("");
-  const [adminEmailInput, setAdminEmailInput] = useState("");
-  const [adminActionBusy, setAdminActionBusy] = useState(false);
-  const savedName = useSyncExternalStore(subscribeToSavedName, getSavedName, () => null);
-  const employee = savedName ? employees.find((person) => normalizeName(person.name) === normalizeName(savedName)) ?? null : null;
+
+  const [adminUsers, setAdminUsers] = useState<AdminUserRecord[]>([]);
+  const [adminEmployees, setAdminEmployees] = useState<AdminEmployeeRecord[]>([]);
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [adminError, setAdminError] = useState("");
+  const [adminNotice, setAdminNotice] = useState("");
+  const [adminRefresh, setAdminRefresh] = useState(0);
+
   const days = useMemo(() => getScheduleDays(schedule), [schedule]);
   const sessionUserId = session?.user.id;
+  const sessionAccessToken = session?.access_token;
+
+  const linkedEmployee = accessContext?.linkedEmployee ?? null;
+  const employee = useMemo(
+    () => (linkedEmployee ? employees.find((person) => person.id === linkedEmployee.id) ?? null : null),
+    [employees, linkedEmployee],
+  );
+
+  // Limpiar cualquier identidad heredada en localStorage cuando se inicia la app
+  useEffect(() => {
+    try {
+      window.localStorage.removeItem("turno.employeeName");
+    } catch {
+      // Ignorar si localStorage no está disponible
+    }
+  }, []);
 
   useEffect(() => {
     if (!supabase) return;
 
     let active = true;
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       if (!active) return;
       setSession(nextSession);
       setAuthLoading(false);
       if (nextSession) {
         setAuthError("");
         setAuthNotice("");
-        const profileName = nextSession.user.user_metadata.full_name;
-        if (typeof profileName === "string" && profileName.trim()) {
-          setNameInput((currentName) => currentName || profileName.trim());
-        }
       } else {
+        setAccessContext(null);
+        setAccessError("");
         setSchedule(null);
         setEmployees([]);
         setScheduleError("");
-        setIsAdmin(false);
-        setAdminCurrentUserId(null);
-        setAdminRoles([]);
-        setShowAdminPanel(false);
-        setAdminRolesError("");
-        setAdminRolesNotice("");
-        setAdminEmailInput("");
+        setUnclaimedEmployees([]);
+        setAdminUsers([]);
+        setAdminEmployees([]);
+        setActiveSection("schedules");
       }
     });
 
-    void supabase.auth.getSession().then(({ data, error }) => {
-      if (!active) return;
-      if (error) setAuthError(error.message);
-      setSession(data.session);
-      setAuthLoading(false);
-    }).catch((error: unknown) => {
-      if (!active) return;
-      setAuthError(error instanceof Error ? error.message : "No se pudo revisar la sesión.");
-      setAuthLoading(false);
-    });
+    void supabase.auth
+      .getSession()
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) setAuthError(error.message);
+        setSession(data.session);
+        setAuthLoading(false);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setAuthError(error instanceof Error ? error.message : "No se pudo revisar la sesión.");
+        setAuthLoading(false);
+      });
 
     return () => {
       active = false;
@@ -313,10 +461,44 @@ export default function Home() {
     };
   }, [supabase]);
 
+  // Cargar contexto autoritativo de rol, permisos y empleado vinculado
   useEffect(() => {
-    if (!supabase || !sessionUserId) return;
-    const client = supabase;
+    if (!sessionUserId || !sessionAccessToken) return;
 
+    let active = true;
+    async function loadAccessContext() {
+      setAccessLoading(true);
+      setAccessError("");
+      try {
+        const response = await fetch("/api/auth/me", {
+          headers: { Authorization: `Bearer ${sessionAccessToken}` },
+          cache: "no-store",
+        });
+        const data = (await response.json()) as AccessContextData & { error?: string };
+        if (!response.ok) {
+          throw new Error(data.error ?? "No se pudo verificar tu perfil de acceso.");
+        }
+        if (!active) return;
+        setAccessContext(data);
+      } catch (error: unknown) {
+        if (!active) return;
+        setAccessError(error instanceof Error ? error.message : "No se pudo consultar el rol de tu cuenta.");
+      } finally {
+        if (active) setAccessLoading(false);
+      }
+    }
+
+    void loadAccessContext();
+    return () => {
+      active = false;
+    };
+  }, [accessRefresh, sessionAccessToken, sessionUserId]);
+
+  // Cargar horarios solo si los permisos lo permiten
+  useEffect(() => {
+    if (!supabase || !sessionUserId || !accessContext?.permissions.view_team_schedules) return;
+
+    const client = supabase;
     let active = true;
     async function loadScheduleData() {
       setScheduleLoading(true);
@@ -325,7 +507,8 @@ export default function Home() {
       setEmployees([]);
       try {
         const [scheduleResult, employeeResult] = await Promise.all([
-          client.from("schedules")
+          client
+            .from("schedules")
             .select("id, branch_name, week_start_date, week_end_date, original_filename, created_at")
             .order("week_start_date", { ascending: false })
             .limit(1)
@@ -341,7 +524,8 @@ export default function Home() {
         let shiftRows: { employee_id: string; work_date: string; start_time: string | null; end_time: string | null; is_day_off: boolean; day_label: string | null }[] = [];
 
         if (latestSchedule) {
-          const shiftResult = await           client.from("shifts")
+          const shiftResult = await client
+            .from("shifts")
             .select("employee_id, work_date, start_time, end_time, is_day_off, day_label")
             .eq("schedule_id", latestSchedule.id)
             .order("work_date");
@@ -363,13 +547,15 @@ export default function Home() {
         }
 
         setSchedule(latestSchedule);
-        setEmployees(employeeRows.map((person) => ({
-          id: person.id,
-          name: person.full_name,
-          role: person.role || "Personal",
-          initials: getInitials(person.full_name),
-          shifts: shiftsByEmployee.get(person.id) ?? {},
-        })));
+        setEmployees(
+          employeeRows.map((person) => ({
+            id: person.id,
+            name: person.full_name,
+            role: person.role || "Personal",
+            initials: getInitials(person.full_name),
+            shifts: shiftsByEmployee.get(person.id) ?? {},
+          })),
+        );
       } catch (error: unknown) {
         if (!active) return;
         setScheduleError(error instanceof Error ? error.message : "No se pudieron cargar los horarios desde Supabase.");
@@ -382,40 +568,134 @@ export default function Home() {
     return () => {
       active = false;
     };
-  }, [scheduleRefresh, sessionUserId, supabase]);
+  }, [accessContext?.permissions.view_team_schedules, scheduleRefresh, sessionUserId, supabase]);
 
-  const filteredEmployees = employees.filter((employee) =>
-    normalizeName(`${employee.name} ${employee.role}`).includes(normalizeName(query)),
+  // Cargar perfiles libres cuando la cuenta aún no tiene empleado vinculado
+  useEffect(() => {
+    if (
+      !supabase ||
+      !sessionUserId ||
+      !accessContext ||
+      accessContext.linkedEmployee ||
+      !accessContext.permissions.claim_employee_profile ||
+      !accessContext.schemaReady
+    ) {
+      return;
+    }
+
+    const client = supabase;
+    let active = true;
+    async function loadUnclaimed() {
+      setUnclaimedLoading(true);
+      setClaimError("");
+      try {
+        const { data, error } = await client.rpc("list_unclaimed_employees");
+        if (error) throw error;
+        if (!active) return;
+        setUnclaimedEmployees((data as UnclaimedEmployee[] | null) ?? []);
+      } catch (error: unknown) {
+        if (!active) return;
+        setClaimError(error instanceof Error ? error.message : "No se pudieron consultar los perfiles disponibles.");
+      } finally {
+        if (active) setUnclaimedLoading(false);
+      }
+    }
+
+    void loadUnclaimed();
+    return () => {
+      active = false;
+    };
+  }, [
+    accessContext,
+    scheduleRefresh,
+    sessionUserId,
+    supabase,
+  ]);
+
+  // Cargar lista administrativa cuando el admin abre el panel de administración
+  useEffect(() => {
+    if (activeSection !== "admin" || !sessionAccessToken || !accessContext?.permissions.manage_users) return;
+
+    let active = true;
+    async function loadAdminDirectory() {
+      setAdminLoading(true);
+      setAdminError("");
+      try {
+        const response = await fetch("/api/admin/users", {
+          headers: { Authorization: `Bearer ${sessionAccessToken}` },
+          cache: "no-store",
+        });
+        const data = (await response.json()) as {
+          error?: string;
+          users?: AdminUserRecord[];
+          employees?: AdminEmployeeRecord[];
+        };
+        if (!response.ok) {
+          throw new Error(data.error ?? "No se pudo cargar el directorio administrativo.");
+        }
+        if (!active) return;
+        setAdminUsers(data.users ?? []);
+        setAdminEmployees(data.employees ?? []);
+      } catch (error: unknown) {
+        if (!active) return;
+        setAdminError(error instanceof Error ? error.message : "No se pudo cargar la administración de usuarios.");
+      } finally {
+        if (active) setAdminLoading(false);
+      }
+    }
+
+    void loadAdminDirectory();
+    return () => {
+      active = false;
+    };
+  }, [activeSection, accessContext?.permissions.manage_users, adminRefresh, sessionAccessToken]);
+
+  const filteredEmployees = employees.filter((person) =>
+    normalizeName(`${person.name} ${person.role}`).includes(normalizeName(query)),
   );
 
-  function handleNameSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const enteredName = nameInput.trim().replace(/\s+/g, " ");
-    if (!enteredName) {
-      setNameMessage("Escribe tu nombre para continuar.");
-      return;
+  async function handleClaimEmployee(employeeId: string) {
+    if (!supabase) return;
+    setClaimBusy(true);
+    setClaimError("");
+    setClaimNotice("");
+    try {
+      const { error } = await supabase.rpc("claim_employee_profile", { p_employee_id: employeeId });
+      if (error) throw error;
+      setClaimNotice("Tu cuenta quedó vinculada correctamente.");
+      setAccessRefresh((current) => current + 1);
+      setScheduleRefresh((current) => current + 1);
+    } catch (error: unknown) {
+      setClaimError(error instanceof Error ? error.message : "No se pudo vincular tu perfil.");
+    } finally {
+      setClaimBusy(false);
     }
-    const matchingEmployee = employees.find((person) => normalizeName(person.name) === normalizeName(enteredName));
-    if (!matchingEmployee) {
-      setNameMessage(scheduleError || (employees.length
-        ? "No encontramos ese nombre en el personal registrado. Revisa cómo aparece escrito en el horario."
-        : "Todavía no hay personal ni horarios publicados en Supabase."));
-      return;
-    }
-    window.localStorage.setItem("turno.employeeName", matchingEmployee.name);
-    window.dispatchEvent(new Event("turno-profile-change"));
-    setNameInput(matchingEmployee.name);
-    setNameMessage("");
   }
 
-  function handleChangePerson() {
-    window.localStorage.removeItem("turno.employeeName");
-    window.dispatchEvent(new Event("turno-profile-change"));
-    setNameInput("");
-    setNameMessage("");
-    setOtherEmployee(null);
-    setLookupInput("");
-    setLookupMessage("");
+  async function handleAdminAction(payload: Record<string, unknown>) {
+    if (!sessionAccessToken) return;
+    setAdminError("");
+    setAdminNotice("");
+    try {
+      const response = await fetch("/api/admin/users", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${sessionAccessToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = (await response.json()) as { error?: string; ok?: boolean };
+      if (!response.ok) {
+        throw new Error(data.error ?? "No se pudo completar la acción administrativa.");
+      }
+      setAdminNotice("Cambio guardado en Supabase.");
+      setAdminRefresh((current) => current + 1);
+      setAccessRefresh((current) => current + 1);
+      setScheduleRefresh((current) => current + 1);
+    } catch (error: unknown) {
+      setAdminError(error instanceof Error ? error.message : "No se pudo guardar el cambio.");
+    }
   }
 
   function handleLookupSubmit(event: FormEvent<HTMLFormElement>) {
@@ -423,9 +703,10 @@ export default function Home() {
     const matchingEmployee = employees.find((person) => normalizeName(person.name) === normalizeName(lookupInput));
     if (!matchingEmployee) {
       setOtherEmployee(null);
-      setLookupMessage(scheduleError || (employees.length
-        ? "No encontramos a esa persona en el personal registrado."
-        : "Todavía no hay personal ni horarios publicados."));
+      setLookupMessage(
+        scheduleError ||
+          (employees.length ? "No encontramos a esa persona en el personal registrado." : "Todavía no hay personal ni horarios publicados."),
+      );
       return;
     }
     setOtherEmployee(matchingEmployee);
@@ -489,18 +770,14 @@ export default function Home() {
         return;
       }
       setSession(null);
+      setAccessContext(null);
       setSchedule(null);
       setEmployees([]);
       setScheduleError("");
-      setNameInput("");
       setOtherEmployee(null);
-      setIsAdmin(false);
-      setAdminCurrentUserId(null);
-      setAdminRoles([]);
-      setShowAdminPanel(false);
-      setAdminRolesError("");
-      setAdminRolesNotice("");
-      setAdminEmailInput("");
+      setClaimNotice("");
+      setClaimError("");
+      setActiveSection("schedules");
     } catch (error: unknown) {
       setAuthError(error instanceof Error ? error.message : "No se pudo cerrar la sesión.");
     }
@@ -633,7 +910,7 @@ export default function Home() {
       setSelectedPdf(null);
       setUploadMessage("El archivo debe ser un PDF.");
       event.target.value = "";
-    } else if (file && file.size > 4 * 1024 * 1024) {
+    } else if (file && file.size > MAX_SCHEDULE_PDF_BYTES) {
       setSelectedPdf(null);
       setUploadMessage("El PDF no puede pesar más de 4 MB.");
       event.target.value = "";
@@ -654,7 +931,7 @@ export default function Home() {
       headers: { Authorization: `Bearer ${data.session.access_token}` },
       body: formData,
     });
-    const result = await response.json() as ScheduleRequestResponse;
+    const result = (await response.json()) as ScheduleRequestResponse;
     return { response, result };
   }
 
@@ -687,7 +964,7 @@ export default function Home() {
       });
       if (!response.ok) {
         if (result.alreadyPublished) {
-          setUploadPreview((current) => current ? { ...current, alreadyPublished: true } : current);
+          setUploadPreview((current) => (current ? { ...current, alreadyPublished: true } : current));
         }
         throw new Error(result.error ?? "No se pudo publicar el horario.");
       }
@@ -697,26 +974,13 @@ export default function Home() {
       );
       if (result.cleanupWarning) setUploadNotice((message) => `${message} ${result.cleanupWarning}`);
       setScheduleRefresh((current) => current + 1);
+      setAdminRefresh((current) => current + 1);
       closeUploader();
     } catch (error: unknown) {
       setUploadMessage(error instanceof Error ? error.message : "No se pudo publicar el horario.");
     } finally {
       setUploading(false);
     }
-  }
-
-  function renderNameForm(className: string) {
-    return (
-      <form className={`name-form ${className}`} onSubmit={handleNameSubmit}>
-        <label htmlFor={`${className}-name`}>Escribe tu nombre tal como aparece en el horario</label>
-        <div className="name-form-controls">
-          <div className="name-input-wrap"><Icon name="user" size={17} /><input id={`${className}-name`} value={nameInput} onChange={(event) => { setNameInput(event.target.value); setNameMessage(""); }} placeholder="Como aparece en el horario" autoComplete="name" required /></div>
-          <button type="submit" className="primary-button" disabled={scheduleLoading}>Ver mi horario</button>
-        </div>
-        {nameMessage && <span className="form-message" role="alert">{nameMessage}</span>}
-        <span className="form-hint">{scheduleLoading ? "Cargando personal desde Supabase…" : "El nombre debe coincidir con una persona registrada en los horarios."}</span>
-      </form>
-    );
   }
 
   function renderAgenda(person: Employee, isLookup = false) {
@@ -726,11 +990,19 @@ export default function Home() {
           const shift = person.shifts[day.key];
           const isDayOff = shift?.isDayOff ?? false;
           const label = !shift ? "Sin turno" : isDayOff ? shift.dayLabel ?? "Descanso" : formatShiftTime(shift);
-          return <article className={`agenda-day ${isDayOff ? "agenda-day-off" : ""}`} key={`${person.id}-agenda-${day.key}`}>
-            <div className="agenda-date"><span>{day.weekday}</span><strong>{day.dayNumber}</strong></div>
-            <div className="agenda-event"><strong>{isDayOff ? label : shift ? "Turno asignado" : "Sin turno asignado"}</strong><span>{label}</span></div>
-            <span className={`agenda-status ${isDayOff ? "rest-status" : ""}`}>{isDayOff ? label : shift ? "Turno" : "Pendiente"}</span>
-          </article>
+          return (
+            <article className={`agenda-day ${isDayOff ? "agenda-day-off" : ""}`} key={`${person.id}-agenda-${day.key}`}>
+              <div className="agenda-date">
+                <span>{day.weekday}</span>
+                <strong>{day.dayNumber}</strong>
+              </div>
+              <div className="agenda-event">
+                <strong>{isDayOff ? label : shift ? "Turno asignado" : "Sin turno asignado"}</strong>
+                <span>{label}</span>
+              </div>
+              <span className={`agenda-status ${isDayOff ? "rest-status" : ""}`}>{isDayOff ? label : shift ? "Turno" : "Pendiente"}</span>
+            </article>
+          );
         })}
       </div>
     );
@@ -741,308 +1013,730 @@ export default function Home() {
   }
 
   if (!session) {
-    return <AuthScreen mode={authMode} loading={authLoading} busy={authBusy} configured error={authError} notice={authNotice} onModeChange={(mode) => { setAuthMode(mode); setAuthError(""); setAuthNotice(""); }} onSubmit={handleAuthSubmit} />;
+    return (
+      <AuthScreen
+        mode={authMode}
+        loading={authLoading}
+        busy={authBusy}
+        configured
+        error={authError}
+        notice={authNotice}
+        onModeChange={(mode) => {
+          setAuthMode(mode);
+          setAuthError("");
+          setAuthNotice("");
+        }}
+        onSubmit={handleAuthSubmit}
+      />
+    );
   }
+
+  const effectiveRole = accessContext?.effectiveRole ?? "unlinked";
+  const permissions = accessContext?.permissions;
+  const canViewTeam = Boolean(permissions?.view_team_schedules);
+  const canPublish = Boolean(permissions?.publish_schedules);
+  const canManageUsers = Boolean(permissions?.manage_users);
+  const sessionFullName =
+    typeof session.user.user_metadata?.full_name === "string" && session.user.user_metadata.full_name.trim()
+      ? session.user.user_metadata.full_name.trim()
+      : null;
+  const activeDisplayName = linkedEmployee?.fullName ?? accessContext?.user.fullName ?? sessionFullName ?? session.user.email ?? "Usuario";
+
+  const breadcrumbLabel =
+    activeSection === "admin"
+      ? "Administración de usuarios"
+      : activeSection === "permissions"
+        ? "Permisos y perfil"
+        : "Horario semanal";
 
   return (
     <main className="app-shell">
       <aside className="sidebar">
-        <a className="brand" href="#" aria-label="Turno, inicio">
+        <a className="brand" href="#" aria-label="Turno, inicio" onClick={(event) => { event.preventDefault(); setActiveSection("schedules"); }}>
           <span className="brand-mark">T</span>
-          <span className="brand-copy"><strong>turno</strong><small>CONTROL DE HORARIOS</small></span>
+          <span className="brand-copy">
+            <strong>turno</strong>
+            <small>CONTROL DE HORARIOS</small>
+          </span>
         </a>
 
         <div className="nav-caption">MENÚ PRINCIPAL</div>
         <nav className="sidebar-nav" aria-label="Menú principal">
-          <a className="nav-link active" href="#horario"><Icon name="grid" /> Horario semanal</a>
-          <a className="nav-link" href="#personal"><Icon name="users" /> Personal <span className="nav-count">{employees.length}</span></a>
+          <button
+            type="button"
+            className={`nav-link nav-button ${activeSection === "schedules" ? "active" : ""}`}
+            onClick={() => setActiveSection("schedules")}
+          >
+            <Icon name="grid" /> Horario semanal
+          </button>
+          {canViewTeam && (
+            <a className="nav-link" href="#personal" onClick={() => setActiveSection("schedules")}>
+              <Icon name="users" /> Personal <span className="nav-count">{employees.length}</span>
+            </a>
+          )}
+          {canManageUsers && (
+            <button
+              type="button"
+              className={`nav-link nav-button ${activeSection === "admin" ? "active" : ""}`}
+              onClick={() => setActiveSection("admin")}
+            >
+              <Icon name="shield" /> Usuarios y roles
+            </button>
+          )}
         </nav>
 
         <div className="sidebar-bottom">
-          {isAdmin && <div className="help-card">
-            <span className="help-icon"><Icon name="calendar" size={17} /></span>
-            <strong>Administración</strong>
-            <p>Publica horarios y gestiona quién tiene permisos de administrador.</p>
-            <button type="button" className="help-action" onClick={() => { setShowUploader(true); setUploadNotice(""); }}>Cargar PDF <Icon name="arrow" size={14} /></button>
-            <button type="button" className="help-action" onClick={() => { setShowAdminPanel(true); setAdminRolesError(""); setAdminRolesNotice(""); void loadAdminRoles(); }}>Administrar permisos <Icon name="arrow" size={14} /></button>
-          </div>}
-          <a className="nav-link settings-link" href="#configuracion"><Icon name="settings" /> Configuración</a>
+          {canPublish && (
+            <div className="help-card">
+              <span className="help-icon">
+                <Icon name="calendar" size={17} />
+              </span>
+              <strong>¿Un horario nuevo?</strong>
+              <p>Analiza y publica el horario de la próxima semana.</p>
+              <button
+                type="button"
+                className="help-action"
+                onClick={() => {
+                  setShowUploader(true);
+                  setUploadNotice("");
+                }}
+              >
+                Cargar PDF <Icon name="arrow" size={14} />
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            className={`nav-link nav-button settings-link ${activeSection === "permissions" ? "active" : ""}`}
+            onClick={() => setActiveSection("permissions")}
+          >
+            <Icon name="settings" /> Permisos y perfil
+          </button>
+
           <div className="profile">
-            <div className="profile-avatar">{getInitials(session.user.email ?? "U")}</div>
-            <div className="profile-copy"><strong>{session.user.email}</strong><small>Cuenta registrada</small></div>
-            <button className="profile-menu" aria-label="Cerrar sesión" type="button" onClick={() => void handleSignOut()}>Salir</button>
+            <div className="profile-avatar">{getInitials(activeDisplayName)}</div>
+            <div className="profile-copy">
+              <strong>{activeDisplayName}</strong>
+              <small>{ROLE_LABELS[effectiveRole]}</small>
+            </div>
+            <button className="profile-menu" aria-label="Cerrar sesión" type="button" onClick={() => void handleSignOut()}>
+              Salir
+            </button>
           </div>
         </div>
       </aside>
 
       <section className="main-panel" id="horario">
         <header className="topbar">
-          <div className="breadcrumb"><span>Panel</span><Icon name="chevron" size={14} /><strong>Horario semanal</strong></div>
+          <div className="breadcrumb">
+            <span>Panel</span>
+            <Icon name="chevron" size={14} />
+            <strong>{breadcrumbLabel}</strong>
+          </div>
           <div className="topbar-right">
-            <span className="store-status"><span className="status-dot" /> {session.user.email}</span>
-            <div className="top-avatar">{getInitials(session.user.email ?? "U")}</div>
+            {accessContext && <RoleBadge role={effectiveRole} />}
+            <span className="store-status">
+              <span className="status-dot" /> {session.user.email}
+            </span>
+            <div className="top-avatar">{getInitials(activeDisplayName)}</div>
           </div>
         </header>
 
         <div className="content desktop-content">
           {authError && <p className="auth-feedback auth-feedback-error" role="alert">{authError}</p>}
-          <div className="intro-row">
-            <div>
-              <div className="eyebrow"><span className="eyebrow-dot" /> SEMANA ACTUAL</div>
-              <h1>Horario semanal</h1>
-              <p className="subtitle">Consulta los turnos de tu equipo en un solo lugar.</p>
-            </div>
-            {isAdmin && <div className="intro-actions">
-              <button className="primary-button" type="button" onClick={() => { setShowUploader(true); setUploadNotice(""); }}><Icon name="upload" size={17} /> Cargar horario PDF</button>
-              <button className="primary-button" type="button" onClick={() => { setShowAdminPanel(true); setAdminRolesError(""); setAdminRolesNotice(""); void loadAdminRoles(); }}><Icon name="settings" size={17} /> Administrar permisos</button>
-            </div>}
-          </div>
+          {accessError && <p className="auth-feedback auth-feedback-error" role="alert">{accessError}</p>}
+          {claimNotice && <p className="auth-feedback auth-feedback-success" role="status">{claimNotice}</p>}
+          {accessContext && !accessContext.schemaReady && (
+            <p className="auth-feedback auth-feedback-error" role="alert">
+              Tu base de datos aún no tiene la tabla user_profiles ni las políticas RLS actualizadas. Ejecuta supabase/schema.sql en Supabase SQL Editor.
+            </p>
+          )}
 
-          {scheduleError && <p className="auth-feedback auth-feedback-error" role="alert">No se pudieron cargar los datos de Supabase: {scheduleError}</p>}
-          {uploadNotice && <p className="auth-feedback auth-feedback-success" role="status">{uploadNotice}</p>}
-
-          <section className="my-schedule-card">
-            <div className="personal-card-heading"><span className="personal-icon"><Icon name="user" size={17} /></span><div><h2>Mi horario</h2><p>Escribe tu nombre para encontrar tus turnos.</p></div></div>
-            {savedName ? <div className="saved-profile"><div className="person-avatar">{employee?.initials ?? getInitials(savedName)}</div><div className="person-copy"><strong>{savedName}</strong><span>{employee?.role ?? "Sin registro de personal"} · {formatScheduleRange(schedule)}</span></div><button className="change-person-button" type="button" onClick={handleChangePerson}>Cambiar nombre</button></div> : renderNameForm("desktop-name-form")}
-            {savedName && <div className="desktop-personal-agenda">{scheduleLoading ? <p className="no-schedule-message">Cargando horario…</p> : employee && schedule ? renderAgenda(employee) : <p className="no-schedule-message">{schedule ? `No hay un horario registrado para ${savedName} en esta semana.` : "Todavía no hay una semana publicada en Supabase."}</p>}</div>}
-            <div className="privacy-hint"><Icon name="lock" size={13} /> La selección de nombre se guarda en este navegador; los turnos se consultan desde Supabase.</div>
-          </section>
-
-          <section className="summary-grid" aria-label="Resumen de la semana">
-            <article className="summary-card">
-              <div className="summary-top"><span className="summary-label">SEMANA DEL</span><span className="summary-icon calendar-bg"><Icon name="calendar" size={18} /></span></div>
-              <strong className="summary-value">{formatScheduleRange(schedule)}</strong>
-              <span className="summary-note">{schedule ? <><span className="live-dot" /> Horario publicado</> : "Sin semana publicada"}</span>
-            </article>
-            <article className="summary-card">
-              <div className="summary-top"><span className="summary-label">PERSONAL</span><span className="summary-icon people-bg"><Icon name="users" size={18} /></span></div>
-              <strong className="summary-value">{employees.length} <small>personas</small></strong>
-              <span className="summary-note">Personal registrado</span>
-            </article>
-            <article className="summary-card">
-              <div className="summary-top"><span className="summary-label">TURNOS ASIGNADOS</span><span className="summary-icon shift-bg"><Icon name="clock" size={18} /></span></div>
-              <strong className="summary-value">{employees.reduce((total, person) => total + Object.values(person.shifts).filter((shift) => !shift.isDayOff).length, 0)} <small>turnos</small></strong>
-              <span className="summary-note">En la semana publicada</span>
-            </article>
-            <article className="summary-card">
-              <div className="summary-top"><span className="summary-label">ÚLTIMA ACTUALIZACIÓN</span><span className="summary-icon update-bg"><Icon name="check" size={18} /></span></div>
-              <strong className="summary-value date-value">{formatDateTime(schedule?.created_at ?? null)}</strong>
-              <span className="summary-note">{schedule?.original_filename ?? "Última actualización"}</span>
-            </article>
-          </section>
-
-          <section className="schedule-card" id="personal">
-            <div className="schedule-heading">
-              <div>
-                <h2>Turnos del equipo</h2>
-                <p>{schedule ? `${formatScheduleRange(schedule)} · ${schedule.branch_name}` : "Todavía no hay una semana publicada"}</p>
+          {!accessContext ? (
+            <section className="my-schedule-card">
+              <div className="personal-card-heading">
+                <span className="personal-icon"><Icon name="user" size={17} /></span>
+                <div>
+                  <h2>{accessLoading ? "Verificando tu acceso…" : "No pudimos cargar tu perfil de acceso"}</h2>
+                  <p>{accessLoading ? "Consultando tu rol y empleado vinculado en Supabase." : "Revisa la conexión con Supabase y que supabase/schema.sql esté actualizado."}</p>
+                </div>
               </div>
-              <div className="schedule-actions">
-                <label className="search-box"><Icon name="search" size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar persona..." aria-label="Buscar persona" /></label>
-                <span className="week-select"><Icon name="calendar" size={16} /><span>{schedule ? "Última semana" : "Sin semana"}</span></span>
+              {!accessLoading && (
+                <button type="button" className="primary-button" onClick={() => setAccessRefresh((current) => current + 1)}>
+                  Reintentar
+                </button>
+              )}
+            </section>
+          ) : activeSection === "admin" && canManageUsers ? (
+            <>
+              <div className="intro-row">
+                <div>
+                  <div className="eyebrow"><span className="eyebrow-dot" /> ADMINISTRACIÓN</div>
+                  <h1>Usuarios, roles y vinculación</h1>
+                  <p className="subtitle">Controla quién puede ver, publicar horarios y administrar cuentas vinculadas.</p>
+                </div>
               </div>
-            </div>
+              <AdminUsersPanel
+                currentUserId={accessContext.user.id}
+                users={adminUsers}
+                employees={adminEmployees}
+                loading={adminLoading}
+                error={adminError}
+                notice={adminNotice}
+                onRefresh={() => setAdminRefresh((current) => current + 1)}
+                onAction={handleAdminAction}
+              />
+            </>
+          ) : activeSection === "permissions" && accessContext ? (
+            <>
+              <div className="intro-row">
+                <div>
+                  <div className="eyebrow"><span className="eyebrow-dot" /> CONTROL DE ACCESO</div>
+                  <h1>Permisos y perfil activo</h1>
+                  <p className="subtitle">Revisa tu rol asignado, tu empleado vinculado y la matriz de permisos.</p>
+                </div>
+              </div>
+              <PermissionMatrixSection activeRole={effectiveRole} accessContext={accessContext} />
+            </>
+          ) : (
+            <>
+              <div className="intro-row">
+                <div>
+                  <div className="eyebrow"><span className="eyebrow-dot" /> SEMANA ACTUAL</div>
+                  <h1>Horario semanal</h1>
+                  <p className="subtitle">
+                    {canViewTeam
+                      ? "Consulta tu agenda vinculada y los turnos de tu equipo en un solo lugar."
+                      : "Vincula tu cuenta a tu registro de empleado para consultar tus horarios."}
+                  </p>
+                </div>
+                {canPublish && (
+                  <button
+                    className="primary-button"
+                    type="button"
+                    onClick={() => {
+                      setShowUploader(true);
+                      setUploadNotice("");
+                    }}
+                  >
+                    <Icon name="upload" size={17} /> Cargar horario PDF
+                  </button>
+                )}
+              </div>
 
-            <div className="table-scroll">
-              <table className="schedule-table">
-                <thead><tr><th className="person-column">PERSONA</th>{days.map((day) => <th key={day.key}>{day.weekday}<span>{day.dayNumber}</span></th>)}</tr></thead>
-                <tbody>
-                  {scheduleLoading && <tr><td className="empty-row" colSpan={days.length + 1}>Cargando horarios desde Supabase…</td></tr>}
-                  {!scheduleLoading && schedule && filteredEmployees.map((person) => (
-                    <tr key={person.id}>
-                      <td className="person-cell"><div className="person-avatar">{person.initials}</div><div className="person-copy"><strong>{person.name}</strong><span>{person.role}</span></div></td>
-                      {days.map((day) => {
-                        const shift = person.shifts[day.key];
-                        const label = !shift ? "Sin turno" : shift.isDayOff ? shift.dayLabel ?? "Descanso" : formatShiftTime(shift);
-                        return <td key={`${person.id}-${day.key}`}><span className={`shift-pill ${shift?.isDayOff ? "day-off" : ""}`}>{label}</span></td>;
-                      })}
-                    </tr>
-                  ))}
-                  {!scheduleLoading && filteredEmployees.length === 0 && <tr><td className="empty-row" colSpan={days.length + 1}>{query ? `No encontramos personas con “${query}”.` : schedule ? "No hay personas registradas para mostrar." : "No hay horarios publicados en Supabase."}</td></tr>}
-                </tbody>
-              </table>
-            </div>
-            <div className="table-footer"><span>Mostrando <strong>{filteredEmployees.length}</strong> de {employees.length} personas</span><button type="button" className="view-all" onClick={() => setQuery("")}>Ver todo el equipo <Icon name="arrow" size={14} /></button></div>
-          </section>
+              {scheduleError && <p className="auth-feedback auth-feedback-error" role="alert">No se pudieron cargar los datos de Supabase: {scheduleError}</p>}
+              {uploadNotice && <p className="auth-feedback auth-feedback-success" role="status">{uploadNotice}</p>}
 
-          <footer className="page-footer"><span>Los horarios se renuevan cada semana.</span><span>Consulta de datos desde Supabase</span></footer>
+              {!canViewTeam && accessContext ? (
+                <ClaimEmployeePanel
+                  userEmail={accessContext.user.email}
+                  userFullName={accessContext.user.fullName}
+                  effectiveRole={effectiveRole}
+                  unclaimedEmployees={unclaimedEmployees}
+                  loading={unclaimedLoading}
+                  busy={claimBusy}
+                  error={claimError}
+                  onClaim={handleClaimEmployee}
+                />
+              ) : (
+                <>
+                  <section className="my-schedule-card">
+                    <div className="personal-card-heading">
+                      <span className="personal-icon"><Icon name="user" size={17} /></span>
+                      <div>
+                        <div className="claim-badges">
+                          <h2>Mi horario</h2>
+                          <RoleBadge role={effectiveRole} />
+                        </div>
+                        <p>
+                          {linkedEmployee
+                            ? "Identificado automáticamente mediante tu cuenta vinculada en Supabase."
+                            : "Tu cuenta aún no tiene un registro de empleado vinculado."}
+                        </p>
+                      </div>
+                    </div>
+
+                    {linkedEmployee ? (
+                      <>
+                        <div className="saved-profile">
+                          <div className="person-avatar">{employee?.initials ?? getInitials(linkedEmployee.fullName)}</div>
+                          <div className="person-copy">
+                            <strong>{linkedEmployee.fullName}</strong>
+                            <span>
+                              {linkedEmployee.role ?? employee?.role ?? "Personal"} · {formatScheduleRange(schedule)}
+                            </span>
+                          </div>
+                          <span className="linked-pill">Cuenta vinculada</span>
+                        </div>
+                        <div className="desktop-personal-agenda">
+                          {scheduleLoading ? (
+                            <p className="no-schedule-message">Cargando horario…</p>
+                          ) : employee && schedule ? (
+                            renderAgenda(employee)
+                          ) : (
+                            <p className="no-schedule-message">
+                              {schedule
+                                ? `No hay un horario registrado para ${linkedEmployee.fullName} en esta semana.`
+                                : "Todavía no hay una semana publicada en Supabase."}
+                            </p>
+                          )}
+                        </div>
+                      </>
+                    ) : (
+                      accessContext && (
+                        <ClaimEmployeePanel
+                          userEmail={accessContext.user.email}
+                          userFullName={accessContext.user.fullName}
+                          effectiveRole={effectiveRole}
+                          unclaimedEmployees={unclaimedEmployees}
+                          loading={unclaimedLoading}
+                          busy={claimBusy}
+                          error={claimError}
+                          compact
+                          onClaim={handleClaimEmployee}
+                        />
+                      )
+                    )}
+                    <div className="privacy-hint">
+                      <Icon name="lock" size={13} /> La identidad y los permisos se validan directamente en Supabase mediante tu sesión y rol.
+                    </div>
+                  </section>
+
+                  <section className="summary-grid" aria-label="Resumen de la semana">
+                    <article className="summary-card">
+                      <div className="summary-top"><span className="summary-label">SEMANA DEL</span><span className="summary-icon calendar-bg"><Icon name="calendar" size={18} /></span></div>
+                      <strong className="summary-value">{formatScheduleRange(schedule)}</strong>
+                      <span className="summary-note">{schedule ? <><span className="live-dot" /> Horario publicado</> : "Sin semana publicada"}</span>
+                    </article>
+                    <article className="summary-card">
+                      <div className="summary-top"><span className="summary-label">PERSONAL</span><span className="summary-icon people-bg"><Icon name="users" size={18} /></span></div>
+                      <strong className="summary-value">{employees.length} <small>personas</small></strong>
+                      <span className="summary-note">Personal registrado</span>
+                    </article>
+                    <article className="summary-card">
+                      <div className="summary-top"><span className="summary-label">TURNOS ASIGNADOS</span><span className="summary-icon shift-bg"><Icon name="clock" size={18} /></span></div>
+                      <strong className="summary-value">{employees.reduce((total, person) => total + Object.values(person.shifts).filter((shift) => !shift.isDayOff).length, 0)} <small>turnos</small></strong>
+                      <span className="summary-note">En la semana publicada</span>
+                    </article>
+                    <article className="summary-card">
+                      <div className="summary-top"><span className="summary-label">ÚLTIMA ACTUALIZACIÓN</span><span className="summary-icon update-bg"><Icon name="check" size={18} /></span></div>
+                      <strong className="summary-value date-value">{formatDateTime(schedule?.created_at ?? null)}</strong>
+                      <span className="summary-note">{schedule?.original_filename ?? "Última actualización"}</span>
+                    </article>
+                  </section>
+
+                  <section className="schedule-card" id="personal">
+                    <div className="schedule-heading">
+                      <div>
+                        <h2>Turnos del equipo</h2>
+                        <p>{schedule ? `${formatScheduleRange(schedule)} · ${schedule.branch_name}` : "Todavía no hay una semana publicada"}</p>
+                      </div>
+                      <div className="schedule-actions">
+                        <label className="search-box">
+                          <Icon name="search" size={17} />
+                          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar persona..." aria-label="Buscar persona" />
+                        </label>
+                        <span className="week-select">
+                          <Icon name="calendar" size={16} />
+                          <span>{schedule ? "Última semana" : "Sin semana"}</span>
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="table-scroll">
+                      <table className="schedule-table">
+                        <thead>
+                          <tr>
+                            <th className="person-column">PERSONA</th>
+                            {days.map((day) => (
+                              <th key={day.key}>
+                                {day.weekday}
+                                <span>{day.dayNumber}</span>
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {scheduleLoading && (
+                            <tr>
+                              <td className="empty-row" colSpan={days.length + 1}>Cargando horarios desde Supabase…</td>
+                            </tr>
+                          )}
+                          {!scheduleLoading &&
+                            schedule &&
+                            filteredEmployees.map((person) => (
+                              <tr key={person.id}>
+                                <td className="person-cell">
+                                  <div className="person-avatar">{person.initials}</div>
+                                  <div className="person-copy">
+                                    <strong>{person.name}</strong>
+                                    <span>{person.role}</span>
+                                  </div>
+                                </td>
+                                {days.map((day) => {
+                                  const shift = person.shifts[day.key];
+                                  const label = !shift ? "Sin turno" : shift.isDayOff ? shift.dayLabel ?? "Descanso" : formatShiftTime(shift);
+                                  return (
+                                    <td key={`${person.id}-${day.key}`}>
+                                      <span className={`shift-pill ${shift?.isDayOff ? "day-off" : ""}`}>{label}</span>
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            ))}
+                          {!scheduleLoading && filteredEmployees.length === 0 && (
+                            <tr>
+                              <td className="empty-row" colSpan={days.length + 1}>
+                                {query ? `No encontramos personas con “${query}”.` : schedule ? "No hay personas registradas para mostrar." : "No hay horarios publicados en Supabase."}
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div className="table-footer">
+                      <span>
+                        Mostrando <strong>{filteredEmployees.length}</strong> de {employees.length} personas
+                      </span>
+                      <button type="button" className="view-all" onClick={() => setQuery("")}>
+                        Ver todo el equipo <Icon name="arrow" size={14} />
+                      </button>
+                    </div>
+                  </section>
+                </>
+              )}
+
+              <footer className="page-footer">
+                <span>Los horarios se renuevan cada semana.</span>
+                <span>Consulta protegida con RLS en Supabase</span>
+              </footer>
+            </>
+          )}
         </div>
 
         <div className="mobile-content">
           {authError && <p className="auth-feedback auth-feedback-error mobile-auth-error" role="alert">{authError}</p>}
+          {accessError && <p className="auth-feedback auth-feedback-error mobile-auth-error" role="alert">{accessError}</p>}
           {scheduleError && <p className="auth-feedback auth-feedback-error mobile-auth-error" role="alert">No se pudieron cargar los datos de Supabase: {scheduleError}</p>}
+          {uploadNotice && <p className="auth-feedback auth-feedback-success mobile-auth-error" role="status">{uploadNotice}</p>}
+          {claimNotice && <p className="auth-feedback auth-feedback-success mobile-auth-error" role="status">{claimNotice}</p>}
+
           <header className="mobile-header">
-            <a className="brand mobile-brand" href="#" aria-label="Turno, inicio"><span className="brand-mark">T</span><span className="brand-copy"><strong>turno</strong><small>MI HORARIO</small></span></a>
-            <div className="mobile-header-actions">{savedName && <div className="mobile-user-avatar">{employee?.initials ?? getInitials(savedName)}</div>}<button type="button" className="mobile-signout" onClick={() => void handleSignOut()}>Salir</button></div>
+            <a className="brand mobile-brand" href="#" aria-label="Turno, inicio" onClick={(event) => { event.preventDefault(); setActiveSection("schedules"); }}>
+              <span className="brand-mark">T</span>
+              <span className="brand-copy">
+                <strong>turno</strong>
+                <small>{ROLE_LABELS[effectiveRole].toUpperCase()}</small>
+              </span>
+            </a>
+            <div className="mobile-header-actions">
+              {accessContext && <RoleBadge role={effectiveRole} />}
+              <button type="button" className="mobile-signout" onClick={() => void handleSignOut()}>
+                Salir
+              </button>
+            </div>
           </header>
+
           <div className="mobile-page">
-            <div className="eyebrow"><span className="eyebrow-dot" /> TU AGENDA SEMANAL</div>
-            <h1>{savedName ? `Hola, ${savedName.split(" ")[0]}` : "Encuentra tu horario"}</h1>
-            <p className="mobile-subtitle">Consulta tus turnos sin abrir el PDF.</p>
-
-            {isAdmin && <section className="mobile-search-card" id="mobile-admin">
-              <span className="search-card-icon"><Icon name="settings" size={17} /></span>
-              <h2>Administración</h2>
-              <p>Publica horarios y gestiona los permisos de administrador.</p>
-              <div className="modal-actions">
-                <button type="button" className="primary-button" onClick={() => { setShowUploader(true); setUploadNotice(""); }}><Icon name="upload" size={16} /> Cargar horario PDF</button>
-                <button type="button" className="primary-button" onClick={() => { setShowAdminPanel(true); setAdminRolesError(""); setAdminRolesNotice(""); void loadAdminRoles(); }}><Icon name="settings" size={16} /> Permisos</button>
-              </div>
-            </section>}
-
-            {savedName ? (
+            {!accessContext ? (
+              <section className="my-schedule-card">
+                <h2>{accessLoading ? "Verificando perfil y permisos…" : "No pudimos cargar tu perfil"}</h2>
+                <p className="no-schedule-message">
+                  {accessLoading ? "Consultando tu rol y empleado vinculado en Supabase." : "Verifica que supabase/schema.sql esté actualizado en Supabase."}
+                </p>
+                {!accessLoading && (
+                  <button type="button" className="primary-button" onClick={() => setAccessRefresh((current) => current + 1)}>
+                    Reintentar
+                  </button>
+                )}
+              </section>
+            ) : activeSection === "admin" && canManageUsers ? (
               <>
-                <section className="mobile-week-card">
-                  <div className="mobile-week-top"><span className="summary-icon calendar-bg"><Icon name="calendar" size={17} /></span><span className="week-live">{schedule ? <><span className="live-dot" /> SEMANA PUBLICADA</> : "SIN SEMANA PUBLICADA"}</span></div>
-                  <strong>{formatScheduleRange(schedule)}</strong>
-                  <span>{schedule ? `${schedule.branch_name} · ${employee?.role ?? "Personal"}` : "Tu horario está por publicarse"}</span>
-                </section>
-                <section className="mobile-agenda-section" id="mobile-my-schedule">
-                  <div className="mobile-section-heading"><div><h2>Mi agenda</h2><p>Turnos y descansos de la semana</p></div><button type="button" className="text-button" onClick={handleChangePerson}>Cambiar</button></div>
-                  {scheduleLoading ? <p className="no-schedule-message">Cargando horario…</p> : employee && schedule ? renderAgenda(employee) : <p className="no-schedule-message">{schedule ? `No hay un horario registrado para ${savedName} en esta semana.` : "Todavía no hay una semana publicada en Supabase."}</p>}
-                </section>
-                <section className="mobile-search-card" id="mobile-other-search">
-                  <span className="search-card-icon"><Icon name="search" size={17} /></span>
-                  <h2>¿Buscas a alguien más?</h2>
-                  <p>Consulta el horario de otra persona del equipo.</p>
-                  <form className="lookup-form" onSubmit={handleLookupSubmit}>
-                    <label className="lookup-input"><Icon name="search" size={17} /><input value={lookupInput} onChange={(event) => setLookupInput(event.target.value)} placeholder="Nombre de la persona" aria-label="Buscar horario de otra persona" required /></label>
-                    <button className="primary-button" type="submit" disabled={scheduleLoading || !schedule}>Buscar</button>
-                  </form>
-                  {lookupMessage && <p className="form-message lookup-message" role="alert">{lookupMessage}</p>}
-                  {otherEmployee && <div className="other-person-result"><div className="other-result-heading"><span className="person-avatar">{otherEmployee.initials}</span><div className="person-copy"><strong>{otherEmployee.name}</strong><span>{otherEmployee.role} · Su agenda semanal</span></div><button type="button" aria-label="Cerrar horario de otra persona" onClick={() => { setOtherEmployee(null); setLookupInput(""); }}><Icon name="close" size={16} /></button></div>{schedule && renderAgenda(otherEmployee, true)}</div>}
-                </section>
-                <p className="mobile-data-note"><Icon name="lock" size={13} /> Aquí solo se muestran los turnos consultados; el PDF original no se abre en esta vista.</p>
+                <div className="eyebrow"><span className="eyebrow-dot" /> ADMINISTRACIÓN</div>
+                <h1>Usuarios y roles</h1>
+                <p className="mobile-subtitle">Gestiona roles y vínculos de cuentas.</p>
+                <AdminUsersPanel
+                  currentUserId={accessContext.user.id}
+                  users={adminUsers}
+                  employees={adminEmployees}
+                  loading={adminLoading}
+                  error={adminError}
+                  notice={adminNotice}
+                  onRefresh={() => setAdminRefresh((current) => current + 1)}
+                  onAction={handleAdminAction}
+                />
+              </>
+            ) : activeSection === "permissions" && accessContext ? (
+              <>
+                <div className="eyebrow"><span className="eyebrow-dot" /> CONTROL DE ACCESO</div>
+                <h1>Mi rol y permisos</h1>
+                <p className="mobile-subtitle">Consulta qué puede hacer tu cuenta.</p>
+                <PermissionMatrixSection activeRole={effectiveRole} accessContext={accessContext} />
               </>
             ) : (
-              <section className="mobile-welcome-card">
-                <span className="welcome-icon"><Icon name="user" size={21} /></span>
-                <h2>¿Cómo apareces en el horario?</h2>
-                <p>Escribe tu nombre para ver tu agenda semanal. No necesitas abrir ni descargar el PDF.</p>
-                {renderNameForm("mobile-name-form")}
-                <div className="mobile-welcome-lock"><Icon name="lock" size={13} /> Los turnos se consultan desde Supabase al iniciar sesión.</div>
-              </section>
+              <>
+                <div className="eyebrow"><span className="eyebrow-dot" /> TU AGENDA SEMANAL</div>
+                <h1>{linkedEmployee ? `Hola, ${linkedEmployee.fullName.split(" ")[0]}` : "Tu horario"}</h1>
+                <p className="mobile-subtitle">Consulta tus turnos sin abrir el PDF.</p>
+                {canPublish && (
+                  <button
+                    type="button"
+                    className="primary-button mobile-upload-button"
+                    onClick={() => {
+                      setShowUploader(true);
+                      setUploadNotice("");
+                    }}
+                  >
+                    <Icon name="upload" size={17} /> Cargar horario PDF
+                  </button>
+                )}
+
+                {!canViewTeam && accessContext ? (
+                  <ClaimEmployeePanel
+                    userEmail={accessContext.user.email}
+                    userFullName={accessContext.user.fullName}
+                    effectiveRole={effectiveRole}
+                    unclaimedEmployees={unclaimedEmployees}
+                    loading={unclaimedLoading}
+                    busy={claimBusy}
+                    error={claimError}
+                    onClaim={handleClaimEmployee}
+                  />
+                ) : (
+                  <>
+                    <section className="mobile-week-card">
+                      <div className="mobile-week-top">
+                        <span className="summary-icon calendar-bg"><Icon name="calendar" size={17} /></span>
+                        <span className="week-live">{schedule ? <><span className="live-dot" /> SEMANA PUBLICADA</> : "SIN SEMANA PUBLICADA"}</span>
+                      </div>
+                      <strong>{formatScheduleRange(schedule)}</strong>
+                      <span>
+                        {schedule
+                          ? `${schedule.branch_name} · ${linkedEmployee?.role ?? employee?.role ?? ROLE_LABELS[effectiveRole]}`
+                          : "Tu horario está por publicarse"}
+                      </span>
+                    </section>
+
+                    <section className="mobile-agenda-section" id="mobile-my-schedule">
+                      <div className="mobile-section-heading">
+                        <div>
+                          <h2>Mi agenda</h2>
+                          <p>{linkedEmployee ? linkedEmployee.fullName : "Sin empleado vinculado"}</p>
+                        </div>
+                      </div>
+                      {linkedEmployee ? (
+                        scheduleLoading ? (
+                          <p className="no-schedule-message">Cargando horario…</p>
+                        ) : employee && schedule ? (
+                          renderAgenda(employee)
+                        ) : (
+                          <p className="no-schedule-message">
+                            {schedule
+                              ? `No hay un horario registrado para ${linkedEmployee.fullName} en esta semana.`
+                              : "Todavía no hay una semana publicada en Supabase."}
+                          </p>
+                        )
+                      ) : (
+                        accessContext && (
+                          <ClaimEmployeePanel
+                            userEmail={accessContext.user.email}
+                            userFullName={accessContext.user.fullName}
+                            effectiveRole={effectiveRole}
+                            unclaimedEmployees={unclaimedEmployees}
+                            loading={unclaimedLoading}
+                            busy={claimBusy}
+                            error={claimError}
+                            compact
+                            onClaim={handleClaimEmployee}
+                          />
+                        )
+                      )}
+                    </section>
+
+                    <section className="mobile-search-card" id="mobile-other-search">
+                      <span className="search-card-icon"><Icon name="search" size={17} /></span>
+                      <h2>¿Buscas a alguien más?</h2>
+                      <p>Consulta el horario de otra persona del equipo.</p>
+                      <form className="lookup-form" onSubmit={handleLookupSubmit}>
+                        <label className="lookup-input">
+                          <Icon name="search" size={17} />
+                          <input value={lookupInput} onChange={(event) => setLookupInput(event.target.value)} placeholder="Nombre de la persona" aria-label="Buscar horario de otra persona" required />
+                        </label>
+                        <button className="primary-button" type="submit" disabled={scheduleLoading || !schedule}>
+                          Buscar
+                        </button>
+                      </form>
+                      {lookupMessage && <p className="form-message lookup-message" role="alert">{lookupMessage}</p>}
+                      {otherEmployee && (
+                        <div className="other-person-result">
+                          <div className="other-result-heading">
+                            <span className="person-avatar">{otherEmployee.initials}</span>
+                            <div className="person-copy">
+                              <strong>{otherEmployee.name}</strong>
+                              <span>{otherEmployee.role} · Su agenda semanal</span>
+                            </div>
+                            <button
+                              type="button"
+                              aria-label="Cerrar horario de otra persona"
+                              onClick={() => {
+                                setOtherEmployee(null);
+                                setLookupInput("");
+                              }}
+                            >
+                              <Icon name="close" size={16} />
+                            </button>
+                          </div>
+                          {schedule && renderAgenda(otherEmployee, true)}
+                        </div>
+                      )}
+                    </section>
+                    <p className="mobile-data-note">
+                      <Icon name="lock" size={13} /> Tu horario se muestra según tu cuenta vinculada en Supabase; el PDF original no se abre en esta vista.
+                    </p>
+                  </>
+                )}
+              </>
             )}
           </div>
+
           <nav className="mobile-tab-bar" aria-label="Navegación">
-            <button type="button" className="mobile-tab active" onClick={() => document.getElementById("mobile-my-schedule")?.scrollIntoView({ behavior: "smooth" })}><Icon name="calendar" size={18} />Mi horario</button>
-            <button type="button" className="mobile-tab" onClick={() => document.getElementById("mobile-other-search")?.scrollIntoView({ behavior: "smooth" })}><Icon name="search" size={18} />Buscar persona</button>
-            {isAdmin && <button type="button" className="mobile-tab" onClick={() => document.getElementById("mobile-admin")?.scrollIntoView({ behavior: "smooth" })}><Icon name="settings" size={18} />Admin</button>}
+            <button
+              type="button"
+              className={`mobile-tab ${activeSection === "schedules" ? "active" : ""}`}
+              onClick={() => {
+                setActiveSection("schedules");
+                setTimeout(() => document.getElementById("mobile-my-schedule")?.scrollIntoView({ behavior: "smooth" }), 50);
+              }}
+            >
+              <Icon name="calendar" size={18} />
+              Mi horario
+            </button>
+            {canViewTeam && (
+              <button
+                type="button"
+                className="mobile-tab"
+                onClick={() => {
+                  setActiveSection("schedules");
+                  setTimeout(() => document.getElementById("mobile-other-search")?.scrollIntoView({ behavior: "smooth" }), 50);
+                }}
+              >
+                <Icon name="search" size={18} />
+                Buscar
+              </button>
+            )}
+            <button
+              type="button"
+              className={`mobile-tab ${activeSection === "permissions" ? "active" : ""}`}
+              onClick={() => setActiveSection("permissions")}
+            >
+              <Icon name="settings" size={18} />
+              Mi rol
+            </button>
+            {canManageUsers && (
+              <button
+                type="button"
+                className={`mobile-tab ${activeSection === "admin" ? "active" : ""}`}
+                onClick={() => setActiveSection("admin")}
+              >
+                <Icon name="shield" size={18} />
+                Admin
+              </button>
+            )}
           </nav>
         </div>
       </section>
 
+      {showUploader && canPublish && (
+        <div className="modal-backdrop">
+          <section className="upload-modal" role="dialog" aria-modal="true" aria-labelledby="upload-title">
+            <button type="button" className="modal-close" aria-label="Cerrar" disabled={uploading} onClick={closeUploader}>
+              <Icon name="close" size={18} />
+            </button>
+            <span className="modal-icon"><Icon name="upload" size={21} /></span>
+            <h2 id="upload-title">Subir horario semanal</h2>
+            <p>El PDF se analizará aquí y solo se publicará después de que revises la vista previa.</p>
 
-      {showAdminPanel && <div className="modal-backdrop">
-        <section className="upload-modal" role="dialog" aria-modal="true" aria-labelledby="admin-roles-title">
-          <button type="button" className="modal-close" aria-label="Cerrar" disabled={adminActionBusy} onClick={() => setShowAdminPanel(false)}><Icon name="close" size={18} /></button>
-          <span className="modal-icon"><Icon name="settings" size={21} /></span>
-          <h2 id="admin-roles-title">Administrar permisos</h2>
-          <p>Otorga o revoca el acceso de administrador. Solo las cuentas con rol activo pueden publicar horarios y gestionar permisos.</p>
+            <input ref={fileInput} className="visually-hidden" type="file" accept="application/pdf,.pdf" onChange={handlePdfSelection} />
+            <button type="button" className="drop-zone" disabled={uploading} onClick={() => fileInput.current?.click()}>
+              <span className="drop-icon"><Icon name="file" size={21} /></span>
+              <strong>{selectedPdf?.name ?? "Elegir PDF semanal"}</strong>
+              <span>{selectedPdf ? `${(selectedPdf.size / 1024 / 1024).toFixed(2)} MB` : "Formato PDF · Máximo 4 MB"}</span>
+            </button>
 
-          <form className="auth-form" onSubmit={handleGrantAdmin}>
-            <label className="auth-field">
-              <span>Correo de la cuenta</span>
-              <span className="auth-input-wrap">
-                <Icon name="mail" size={17} />
-                <input
-                  type="email"
-                  value={adminEmailInput}
-                  onChange={(event) => setAdminEmailInput(event.target.value)}
-                  placeholder="correo@ejemplo.com"
-                  autoComplete="email"
-                  required
-                  disabled={adminActionBusy}
-                />
-              </span>
-            </label>
+            {uploadPreview && (
+              <div className="schedule-preview">
+                <div className="preview-summary">
+                  <strong>{uploadPreview.branchName}</strong>
+                  <span>{formatDateRange(uploadPreview.weekStartDate, uploadPreview.weekEndDate)} · {uploadPreview.employees.length} personas · {uploadPreview.dates.length} días</span>
+                  <span>El PDF se guardará en el bucket privado schedules.</span>
+                </div>
+                {uploadPreview.alreadyPublished && (
+                  <p className="preview-warning" role="alert">Ya hay un horario para esta sucursal y semana. Publicar reemplazará sus turnos actuales.</p>
+                )}
+                <div className="preview-table-wrap">
+                  <table className="preview-table">
+                    <thead>
+                      <tr>
+                        <th>PERSONA</th>
+                        {uploadPreview.dates.map((date) => (
+                          <th key={date}>{formatPreviewDay(date)}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {uploadPreview.employees.map((person) => (
+                        <tr key={person.fullName}>
+                          <td>{person.fullName}</td>
+                          {person.shifts.map((shift) => (
+                            <td key={`${person.fullName}-${shift.workDate}`}>
+                              {shift.isDayOff
+                                ? shift.dayLabel ?? "Descanso"
+                                : `${shift.startTime} – ${shift.endTime}${shift.dayLabel ? ` · ${shift.dayLabel}` : ""}`}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {uploadMessage && <p className="upload-error" role="alert">{uploadMessage}</p>}
+            <p className="upload-admin-note">
+              Solo cuentas con rol Administrador o Gerente pueden publicar. El archivo y los turnos no se guardan si el análisis falla.
+            </p>
             <div className="modal-actions">
-              <button type="button" className="cancel-button" disabled={adminActionBusy} onClick={() => void loadAdminRoles()}>{adminRolesLoading ? "Actualizando\u2026" : "Actualizar lista"}</button>
-              <button type="submit" className="primary-button" disabled={adminActionBusy || !adminEmailInput.trim()}>{adminActionBusy ? "Guardando\u2026" : "Otorgar acceso"}</button>
+              <button type="button" className="cancel-button" disabled={uploading} onClick={closeUploader}>
+                Cancelar
+              </button>
+              {!uploadPreview ? (
+                <button type="button" className="primary-button" disabled={!selectedPdf || uploading} onClick={() => void handlePreviewSchedule()}>
+                  {uploading ? "Analizando…" : "Analizar PDF"}
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="cancel-button"
+                    disabled={uploading}
+                    onClick={() => {
+                      setUploadPreview(null);
+                      setUploadMessage("");
+                    }}
+                  >
+                    Cambiar PDF
+                  </button>
+                  <button type="button" className="primary-button" disabled={uploading} onClick={() => void handlePublishSchedule()}>
+                    {uploading ? "Publicando…" : uploadPreview.alreadyPublished ? "Reemplazar semana" : "Publicar horario"}
+                  </button>
+                </>
+              )}
             </div>
-          </form>
-
-          {adminRolesError && <p className="upload-error" role="alert">{adminRolesError}</p>}
-          {adminRolesNotice && <p className="auth-feedback auth-feedback-success" role="status">{adminRolesNotice}</p>}
-
-          <div className="schedule-preview">
-            <div className="preview-summary">
-              <strong>Administradores activos</strong>
-              <span>{adminRolesLoading ? "Cargando permisos\u2026" : `${adminRoles.length} cuenta(s) con acceso`}</span>
-            </div>
-            <div className="preview-table-wrap">
-              <table className="preview-table">
-                <thead><tr><th>CORREO</th><th>ESTADO</th><th>ACCI\u00d3N</th></tr></thead>
-                <tbody>
-                  {!adminRolesLoading && adminRoles.map((admin) => (
-                    <tr key={admin.userId}>
-                      <td>{admin.email ?? admin.userId}{admin.userId === adminCurrentUserId ? " (tu cuenta)" : ""}</td>
-                      <td>{admin.active ? "Activo" : "Inactivo"}</td>
-                      <td>
-                        {admin.userId === adminCurrentUserId
-                          ? <span>???</span>
-                          : <button type="button" className="cancel-button" disabled={adminActionBusy} onClick={() => void handleRevokeAdmin(admin.userId, admin.email)}>Revocar</button>}
-                      </td>
-                    </tr>
-                  ))}
-                  {!adminRolesLoading && adminRoles.length === 0 && <tr><td colSpan={3}>No hay administradores activos registrados.</td></tr>}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div className="modal-actions">
-            <button type="button" className="cancel-button" disabled={adminActionBusy} onClick={() => setShowAdminPanel(false)}>Cerrar</button>
-          </div>
-        </section>
-      </div>}
-
-      {showUploader && <div className="modal-backdrop">
-        <section className="upload-modal" role="dialog" aria-modal="true" aria-labelledby="upload-title">
-          <button type="button" className="modal-close" aria-label="Cerrar" disabled={uploading} onClick={closeUploader}><Icon name="close" size={18} /></button>
-          <span className="modal-icon"><Icon name="upload" size={21} /></span>
-          <h2 id="upload-title">Subir horario semanal</h2>
-          <p>El PDF se analizará aquí y solo se publicará después de que revises la vista previa.</p>
-
-          <input ref={fileInput} className="visually-hidden" type="file" accept="application/pdf,.pdf" onChange={handlePdfSelection} />
-          <button type="button" className="drop-zone" disabled={uploading} onClick={() => fileInput.current?.click()}>
-            <span className="drop-icon"><Icon name="file" size={21} /></span>
-            <strong>{selectedPdf?.name ?? "Elegir PDF semanal"}</strong>
-            <span>{selectedPdf ? `${(selectedPdf.size / 1024 / 1024).toFixed(2)} MB` : "Formato PDF · Máximo 4 MB"}</span>
-          </button>
-
-          {uploadPreview && <div className="schedule-preview">
-            <div className="preview-summary">
-              <strong>{uploadPreview.branchName}</strong>
-              <span>{formatDateRange(uploadPreview.weekStartDate, uploadPreview.weekEndDate)} · {uploadPreview.employees.length} personas · {uploadPreview.dates.length} días</span>
-              <span>El PDF se guardará en el bucket privado schedules.</span>
-            </div>
-            {uploadPreview.alreadyPublished && <p className="preview-warning" role="alert">Ya hay un horario para esta sucursal y semana. Publicar reemplazará sus turnos actuales.</p>}
-            <div className="preview-table-wrap">
-              <table className="preview-table">
-                <thead><tr><th>PERSONA</th>{uploadPreview.dates.map((date) => <th key={date}>{formatPreviewDay(date)}</th>)}</tr></thead>
-                <tbody>{uploadPreview.employees.map((person) => <tr key={person.fullName}>
-                  <td>{person.fullName}</td>
-                  {person.shifts.map((shift) => <td key={`${person.fullName}-${shift.workDate}`}>{shift.isDayOff ? shift.dayLabel ?? "Descanso" : `${shift.startTime} – ${shift.endTime}`}</td>)}
-                </tr>)}</tbody>
-              </table>
-            </div>
-          </div>}
-
-          {uploadMessage && <p className="upload-error" role="alert">{uploadMessage}</p>}
-          <p className="upload-admin-note">Solo las cuentas con rol de administrador activo pueden publicar horarios. El archivo y los turnos no se guardan si el análisis falla.</p>
-          <div className="modal-actions">
-            <button type="button" className="cancel-button" disabled={uploading} onClick={closeUploader}>Cancelar</button>
-            {!uploadPreview
-              ? <button type="button" className="primary-button" disabled={!selectedPdf || uploading} onClick={() => void handlePreviewSchedule()}>{uploading ? "Analizando…" : "Analizar PDF"}</button>
-              : <>
-                <button type="button" className="cancel-button" disabled={uploading} onClick={() => { setUploadPreview(null); setUploadMessage(""); }}>Cambiar PDF</button>
-                <button type="button" className="primary-button" disabled={uploading} onClick={() => void handlePublishSchedule()}>{uploading ? "Publicando…" : uploadPreview.alreadyPublished ? "Reemplazar semana" : "Publicar horario"}</button>
-              </>}
-          </div>
-        </section>
-      </div>}
-
+          </section>
+        </div>
+      )}
     </main>
   );
 }
