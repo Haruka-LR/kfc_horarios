@@ -1,0 +1,1 @@
+export const MAX_SCHEDULE_PDF_BYTES = 4 * 1024 * 1024;
