@@ -19,6 +19,7 @@ import scheduleAnimation from "@/lib/schedule-animation.json";
 import { MAX_SCHEDULE_PDF_BYTES } from "@/lib/schedule-constants";
 import type { ParsedSchedule } from "@/lib/schedule-parser";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
+import { getAuthEmailRedirectUrl, isLocalhostUrl } from "@/lib/site-url";
 
 type IconName =
   | "grid"
@@ -169,6 +170,27 @@ type AuthCredentials = {
   fullName: string;
 };
 
+function formatAuthErrorMessage(message: string, code?: string | null): string {
+  const normalizedCode = code?.toLocaleLowerCase("en-US") ?? "";
+  const normalizedMsg = message.toLocaleLowerCase("en-US");
+  if (normalizedCode === "otp_expired" || normalizedMsg.includes("expired")) {
+    return "El enlace de confirmación ya expiró o ya fue utilizado. Solicita un nuevo correo de confirmación.";
+  }
+  if (normalizedCode === "access_denied" || normalizedMsg.includes("invalid") || normalizedMsg.includes("token")) {
+    return "El enlace de confirmación no es válido o ya fue utilizado. Puedes solicitar uno nuevo abajo.";
+  }
+  if (normalizedMsg.includes("email not confirmed")) {
+    return "Tu correo aún no está confirmado. Revisa tu bandeja o solicita un nuevo enlace de confirmación.";
+  }
+  if (normalizedMsg.includes("user already registered")) {
+    return "Este correo ya está registrado. Inicia sesión o solicita reenviar confirmación si aún no activas tu cuenta.";
+  }
+  if (normalizedMsg.includes("invalid login credentials")) {
+    return "Correo o contraseña incorrectos.";
+  }
+  return message;
+}
+
 function AuthScreen({
   mode,
   loading,
@@ -176,8 +198,14 @@ function AuthScreen({
   configured,
   error,
   notice,
+  pendingEmail,
+  showResend,
+  resendBusy,
+  resendCooldown,
   onModeChange,
   onSubmit,
+  onResendConfirmation,
+  onToggleResend,
 }: {
   mode: AuthMode;
   loading: boolean;
@@ -185,14 +213,25 @@ function AuthScreen({
   configured: boolean;
   error: string;
   notice: string;
+  pendingEmail: string;
+  showResend: boolean;
+  resendBusy: boolean;
+  resendCooldown: number;
   onModeChange: (mode: AuthMode) => void;
   onSubmit: (credentials: AuthCredentials) => Promise<void>;
+  onResendConfirmation: (email: string) => Promise<void>;
+  onToggleResend: (open: boolean) => void;
 }) {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [resendEmailDraft, setResendEmailDraft] = useState("");
+
+  const effectiveResendEmail = (resendEmailDraft || pendingEmail || email).trim();
+  const redirectTarget = typeof window !== "undefined" ? getAuthEmailRedirectUrl() : "";
+  const localhostRedirect = redirectTarget ? isLocalhostUrl(redirectTarget) : false;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -338,6 +377,60 @@ function AuthScreen({
           <p className="auth-privacy">
             <Icon name="lock" size={13} /> Tu cuenta protege el acceso a los horarios del equipo.
           </p>
+
+          {(showResend || Boolean(pendingEmail)) && (
+            <div className="auth-resend-box" role="region" aria-label="Reenviar confirmación de correo">
+              <div className="auth-resend-head">
+                <strong>Confirmación por correo</strong>
+                {!pendingEmail && (
+                  <button type="button" className="auth-text-link" onClick={() => onToggleResend(false)}>
+                    Cerrar
+                  </button>
+                )}
+              </div>
+              <p>
+                {pendingEmail
+                  ? `Enviamos un enlace de verificación a ${pendingEmail}. Ábrelo desde tu teléfono o computadora para activar tu cuenta.`
+                  : "Si tu enlace expiró o no llegó, escribe tu correo para enviarte uno nuevo."}
+              </p>
+              {localhostRedirect && (
+                <p className="auth-localhost-note">
+                  Aviso de desarrollo: la redirección actual apunta a <code>{redirectTarget}</code>. Para confirmar desde un teléfono, configura <code>NEXT_PUBLIC_SITE_URL</code> con una URL pública o tu IP local.
+                </p>
+              )}
+              <div className="auth-resend-controls">
+                <input
+                  type="email"
+                  value={resendEmailDraft || pendingEmail || email}
+                  onChange={(event) => setResendEmailDraft(event.target.value)}
+                  placeholder="tu-correo@ejemplo.com"
+                  aria-label="Correo para reenviar confirmación"
+                  disabled={resendBusy || !configured}
+                />
+                <button
+                  type="button"
+                  className="cancel-button"
+                  disabled={!configured || resendBusy || resendCooldown > 0 || !effectiveResendEmail}
+                  onClick={() => void onResendConfirmation(effectiveResendEmail)}
+                >
+                  {resendBusy
+                    ? "Enviando…"
+                    : resendCooldown > 0
+                      ? `Reenviar en ${resendCooldown}s`
+                      : "Reenviar confirmación"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!showResend && !pendingEmail && (
+            <div className="auth-resend-trigger">
+              <button type="button" className="auth-text-link" onClick={() => onToggleResend(true)}>
+                ¿Problemas con el correo de confirmación? Reenviar enlace
+              </button>
+            </div>
+          )}
+
           {mode === "sign-up" && <p className="auth-confirm-note">Puede que Supabase te pida confirmar el correo antes de iniciar sesión.</p>}
         </div>
         <footer className="auth-panel-footer">¿Problemas para entrar? Consulta con el administrador de tu sucursal.</footer>
@@ -356,6 +449,11 @@ export default function Home() {
   const [authMode, setAuthMode] = useState<AuthMode>("sign-in");
   const [authError, setAuthError] = useState("");
   const [authNotice, setAuthNotice] = useState("");
+  const [pendingConfirmationEmail, setPendingConfirmationEmail] = useState("");
+  const [showResendPanel, setShowResendPanel] = useState(false);
+  const [resendBusy, setResendBusy] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [emailConfirmedNotice, setEmailConfirmedNotice] = useState("");
 
   const [accessContext, setAccessContext] = useState<AccessContextData | null>(null);
   const [accessLoading, setAccessLoading] = useState(false);
@@ -416,18 +514,29 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setTimeout(() => {
+      setResendCooldown((seconds) => Math.max(0, seconds - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendCooldown]);
+
+  useEffect(() => {
     if (!supabase) return;
+    const client = supabase;
 
     let active = true;
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    } = client.auth.onAuthStateChange((_event, nextSession) => {
       if (!active) return;
       setSession(nextSession);
       setAuthLoading(false);
       if (nextSession) {
         setAuthError("");
         setAuthNotice("");
+        setPendingConfirmationEmail("");
+        setShowResendPanel(false);
       } else {
         setAccessContext(null);
         setAccessError("");
@@ -441,19 +550,72 @@ export default function Home() {
       }
     });
 
-    void supabase.auth
-      .getSession()
-      .then(({ data, error }) => {
+    async function initializeAuthSession() {
+      const searchParams = new URLSearchParams(window.location.search);
+      const hashRaw = window.location.hash.startsWith("#") ? window.location.hash.slice(1) : window.location.hash;
+      const hashParams = new URLSearchParams(hashRaw);
+
+      const urlError = searchParams.get("error") ?? hashParams.get("error");
+      const urlErrorCode = searchParams.get("error_code") ?? hashParams.get("error_code");
+      const urlErrorDescription = searchParams.get("error_description") ?? hashParams.get("error_description");
+      const pkceCode = searchParams.get("code");
+      const tokenHash = searchParams.get("token_hash");
+      const otpType = searchParams.get("type");
+      const hashType = hashParams.get("type");
+      const hasHashAccessToken = hashParams.has("access_token");
+
+      if (urlError || urlErrorCode) {
         if (!active) return;
-        if (error) setAuthError(error.message);
+        setAuthError(formatAuthErrorMessage(urlErrorDescription ?? "El enlace de confirmación no es válido o expiró.", urlErrorCode));
+        setShowResendPanel(true);
+        setAuthMode("sign-in");
+        window.history.replaceState(null, "", window.location.pathname);
+      } else if (pkceCode) {
+        const { error: exchangeError } = await client.auth.exchangeCodeForSession(pkceCode);
+        if (!active) return;
+        if (exchangeError) {
+          setAuthError(formatAuthErrorMessage(exchangeError.message, exchangeError.code));
+          setShowResendPanel(true);
+        } else {
+          setEmailConfirmedNotice("¡Correo confirmado correctamente! Tu cuenta ya está activa.");
+        }
+        window.history.replaceState(null, "", window.location.pathname);
+      } else if (tokenHash && (otpType === "signup" || otpType === "email" || otpType === "magiclink")) {
+        const { error: otpError } = await client.auth.verifyOtp({
+          token_hash: tokenHash,
+          type: otpType,
+        });
+        if (!active) return;
+        if (otpError) {
+          setAuthError(formatAuthErrorMessage(otpError.message, otpError.code));
+          setShowResendPanel(true);
+        } else {
+          setEmailConfirmedNotice("¡Correo confirmado correctamente! Tu cuenta ya está activa.");
+        }
+        window.history.replaceState(null, "", window.location.pathname);
+      }
+
+      try {
+        const { data, error } = await client.auth.getSession();
+        if (!active) return;
+        if (error) setAuthError(formatAuthErrorMessage(error.message, error.code));
         setSession(data.session);
-        setAuthLoading(false);
-      })
-      .catch((error: unknown) => {
+
+        if (hasHashAccessToken) {
+          if (data.session && (hashType === "signup" || hashType === "email")) {
+            setEmailConfirmedNotice("¡Correo confirmado correctamente! Tu cuenta ya está activa.");
+          }
+          window.history.replaceState(null, "", window.location.pathname);
+        }
+      } catch (error: unknown) {
         if (!active) return;
         setAuthError(error instanceof Error ? error.message : "No se pudo revisar la sesión.");
-        setAuthLoading(false);
-      });
+      } finally {
+        if (active) setAuthLoading(false);
+      }
+    }
+
+    void initializeAuthSession();
 
     return () => {
       active = false;
@@ -724,23 +886,39 @@ export default function Home() {
     setAuthNotice("");
 
     try {
+      const emailRedirectTo = getAuthEmailRedirectUrl();
+
       if (authMode === "sign-up") {
         const { data, error } = await supabase.auth.signUp({
           email: credentials.email,
           password: credentials.password,
           options: {
-            emailRedirectTo: new URL("/", window.location.origin).toString(),
+            emailRedirectTo,
             data: { full_name: credentials.fullName },
           },
         });
         if (error) {
-          setAuthError(error.message);
+          setAuthError(formatAuthErrorMessage(error.message, error.code));
+          return;
+        }
+        if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+          setPendingConfirmationEmail(credentials.email);
+          setShowResendPanel(true);
+          setAuthError(
+            "Este correo ya tiene una cuenta registrada. Inicia sesión o solicita reenviar el enlace si aún no confirmas tu cuenta.",
+          );
+          setAuthMode("sign-in");
           return;
         }
         if (data.session) {
           setSession(data.session);
         } else {
-          setAuthNotice("Cuenta creada. Revisa tu correo y confirma la dirección antes de iniciar sesión.");
+          setPendingConfirmationEmail(credentials.email);
+          setShowResendPanel(true);
+          setResendCooldown(45);
+          setAuthNotice(
+            `Correo de confirmación enviado a ${credentials.email}. Ábrelo desde tu teléfono o computadora para activar tu cuenta.`,
+          );
           setAuthMode("sign-in");
         }
       } else {
@@ -749,7 +927,12 @@ export default function Home() {
           password: credentials.password,
         });
         if (error) {
-          setAuthError(error.message);
+          const formatted = formatAuthErrorMessage(error.message, error.code);
+          setAuthError(formatted);
+          if (/email not confirmed/i.test(error.message)) {
+            setPendingConfirmationEmail(credentials.email);
+            setShowResendPanel(true);
+          }
           return;
         }
         setSession(data.session);
@@ -758,6 +941,38 @@ export default function Home() {
       setAuthError(error instanceof Error ? error.message : "No fue posible conectar con Supabase. Intenta de nuevo.");
     } finally {
       setAuthBusy(false);
+    }
+  }
+
+  async function handleResendConfirmation(targetEmail: string) {
+    if (!supabase) return;
+    const cleanEmail = targetEmail.trim();
+    if (!cleanEmail) {
+      setAuthError("Escribe el correo electrónico con el que te registraste.");
+      return;
+    }
+
+    setResendBusy(true);
+    setAuthError("");
+    setAuthNotice("");
+    try {
+      const { error } = await supabase.auth.resend({
+        type: "signup",
+        email: cleanEmail,
+        options: { emailRedirectTo: getAuthEmailRedirectUrl() },
+      });
+      if (error) {
+        setAuthError(formatAuthErrorMessage(error.message, error.code));
+        return;
+      }
+      setPendingConfirmationEmail(cleanEmail);
+      setShowResendPanel(true);
+      setResendCooldown(45);
+      setAuthNotice(`Reenviamos el correo de confirmación a ${cleanEmail}. Revisa tu bandeja de entrada o spam.`);
+    } catch (error: unknown) {
+      setAuthError(error instanceof Error ? error.message : "No se pudo reenviar el correo de confirmación.");
+    } finally {
+      setResendBusy(false);
     }
   }
 
@@ -899,7 +1114,24 @@ export default function Home() {
   }
 
   if (!hasSupabaseConfig) {
-    return <AuthScreen mode={authMode} loading={false} busy={false} configured={false} error="" notice="" onModeChange={setAuthMode} onSubmit={handleAuthSubmit} />;
+    return (
+      <AuthScreen
+        mode={authMode}
+        loading={false}
+        busy={false}
+        configured={false}
+        error=""
+        notice=""
+        pendingEmail=""
+        showResend={false}
+        resendBusy={false}
+        resendCooldown={0}
+        onModeChange={setAuthMode}
+        onSubmit={handleAuthSubmit}
+        onResendConfirmation={handleResendConfirmation}
+        onToggleResend={setShowResendPanel}
+      />
+    );
   }
 
   if (!session) {
@@ -911,12 +1143,21 @@ export default function Home() {
         configured
         error={authError}
         notice={authNotice}
+        pendingEmail={pendingConfirmationEmail}
+        showResend={showResendPanel}
+        resendBusy={resendBusy}
+        resendCooldown={resendCooldown}
         onModeChange={(mode) => {
           setAuthMode(mode);
           setAuthError("");
           setAuthNotice("");
         }}
         onSubmit={handleAuthSubmit}
+        onResendConfirmation={handleResendConfirmation}
+        onToggleResend={(open) => {
+          setShowResendPanel(open);
+          if (!open) setPendingConfirmationEmail("");
+        }}
       />
     );
   }
@@ -1035,6 +1276,7 @@ export default function Home() {
 
         <div className="content desktop-content">
           {authError && <p className="auth-feedback auth-feedback-error" role="alert">{authError}</p>}
+          {emailConfirmedNotice && <p className="auth-feedback auth-feedback-success" role="status">{emailConfirmedNotice}</p>}
           {accessError && <p className="auth-feedback auth-feedback-error" role="alert">{accessError}</p>}
           {claimNotice && <p className="auth-feedback auth-feedback-success" role="status">{claimNotice}</p>}
           {accessContext && !accessContext.schemaReady && (
@@ -1307,6 +1549,7 @@ export default function Home() {
 
         <div className="mobile-content">
           {authError && <p className="auth-feedback auth-feedback-error mobile-auth-error" role="alert">{authError}</p>}
+          {emailConfirmedNotice && <p className="auth-feedback auth-feedback-success mobile-auth-error" role="status">{emailConfirmedNotice}</p>}
           {accessError && <p className="auth-feedback auth-feedback-error mobile-auth-error" role="alert">{accessError}</p>}
           {scheduleError && <p className="auth-feedback auth-feedback-error mobile-auth-error" role="alert">No se pudieron cargar los datos de Supabase: {scheduleError}</p>}
           {uploadNotice && <p className="auth-feedback auth-feedback-success mobile-auth-error" role="status">{uploadNotice}</p>}
