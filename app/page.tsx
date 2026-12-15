@@ -27,6 +27,18 @@ import {
   getDayLabelRawCodes,
   getDayLabelTooltip,
 } from "@/lib/schedule-labels";
+import {
+  classifyScheduleTimeframe,
+  filterSchedules,
+  getCurrentOrLatestScheduleId,
+  getLocalTodayIso,
+  getScheduleBranches,
+  getTimeframeBadgeLabel,
+  partitionDayPresence,
+  type DayStatusFilter,
+  type ScheduleSummary,
+  type WeekRangeFilter,
+} from "@/lib/schedule-history";
 
 type IconName =
   | "grid"
@@ -58,20 +70,15 @@ type Employee = {
   shifts: Record<string, EmployeeShift>;
 };
 type EmployeeShift = { startTime: string | null; endTime: string | null; isDayOff: boolean; dayLabel: string | null };
-type Schedule = {
-  id: string;
-  branch_name: string;
-  week_start_date: string;
-  week_end_date: string;
-  original_filename: string;
-  created_at: string;
-};
+type Schedule = ScheduleSummary;
 type ScheduleDay = { key: string; weekday: string; dayNumber: string };
 type SchedulePreview = ParsedSchedule & { alreadyPublished: boolean; sourceFilename: string };
 type ScheduleRequestResponse = {
   error?: string;
   preview?: SchedulePreview;
   alreadyPublished?: boolean;
+  scheduleId?: string | null;
+  replaced?: boolean;
   employeeCount?: number;
   weekStartDate?: string;
   weekEndDate?: string;
@@ -420,10 +427,17 @@ export default function Home() {
   const [query, setQuery] = useState("");
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
   const [selectedDayKey, setSelectedDayKey] = useState("all");
+  const [dayStatusFilter, setDayStatusFilter] = useState<DayStatusFilter>("all");
 
-  const [schedule, setSchedule] = useState<Schedule | null>(null);
-  const [employees, setEmployees] = useState<Employee[]>([]);
-  const [scheduleLoading, setScheduleLoading] = useState(false);
+  const [schedulesList, setSchedulesList] = useState<Schedule[]>([]);
+  const [todayIso, setTodayIso] = useState("");
+  const [selectedScheduleId, setSelectedScheduleId] = useState<string | null>(null);
+  const [weekRangeFilter, setWeekRangeFilter] = useState<WeekRangeFilter>("all");
+  const [selectedBranch, setSelectedBranch] = useState("all");
+  const [employeesBase, setEmployeesBase] = useState<Omit<Employee, "shifts">[]>([]);
+  const [shiftsByEmployee, setShiftsByEmployee] = useState<Record<string, Record<string, EmployeeShift>>>({});
+  const [schedulesLoading, setSchedulesLoading] = useState(false);
+  const [shiftsLoading, setShiftsLoading] = useState(false);
   const [scheduleError, setScheduleError] = useState("");
   const [scheduleRefresh, setScheduleRefresh] = useState(0);
   const [coupons, setCoupons] = useState<CouponRecord[]>([]);
@@ -441,7 +455,74 @@ export default function Home() {
   const [adminNotice, setAdminNotice] = useState("");
   const [adminRefresh, setAdminRefresh] = useState(0);
 
+  const currentOrLatestScheduleId = useMemo(
+    () => getCurrentOrLatestScheduleId(schedulesList, todayIso),
+    [schedulesList, todayIso],
+  );
+  const branches = useMemo(() => getScheduleBranches(schedulesList), [schedulesList]);
+  const pastSchedulesCount = useMemo(
+    () =>
+      filterSchedules(schedulesList, {
+        range: "past",
+        branch: selectedBranch,
+        currentOrLatestId: currentOrLatestScheduleId,
+        todayIso,
+      }).length,
+    [currentOrLatestScheduleId, schedulesList, selectedBranch, todayIso],
+  );
+  const filteredSchedules = useMemo(
+    () =>
+      filterSchedules(schedulesList, {
+        range: weekRangeFilter,
+        branch: selectedBranch,
+        currentOrLatestId: currentOrLatestScheduleId,
+        todayIso,
+      }),
+    [currentOrLatestScheduleId, schedulesList, selectedBranch, todayIso, weekRangeFilter],
+  );
+  const schedule = useMemo(() => {
+    if (filteredSchedules.length === 0) return null;
+    if (selectedScheduleId) {
+      const exact = filteredSchedules.find((item) => item.id === selectedScheduleId);
+      if (exact) return exact;
+    }
+    return filteredSchedules.find((item) => item.id === currentOrLatestScheduleId) ?? filteredSchedules[0];
+  }, [currentOrLatestScheduleId, filteredSchedules, selectedScheduleId]);
+
+  const selectedScheduleIndex = schedule
+    ? filteredSchedules.findIndex((item) => item.id === schedule.id)
+    : -1;
+  const previousWeekSchedule =
+    selectedScheduleIndex >= 0 && selectedScheduleIndex < filteredSchedules.length - 1
+      ? filteredSchedules[selectedScheduleIndex + 1]
+      : null;
+  const nextWeekSchedule =
+    selectedScheduleIndex > 0 ? filteredSchedules[selectedScheduleIndex - 1] : null;
+  const selectedTimeframe = schedule
+    ? classifyScheduleTimeframe(schedule, currentOrLatestScheduleId, todayIso)
+    : null;
+
+  const employees = useMemo<Employee[]>(
+    () =>
+      employeesBase.map((person) => ({
+        ...person,
+        shifts: shiftsByEmployee[person.id] ?? {},
+      })),
+    [employeesBase, shiftsByEmployee],
+  );
+  const weekEmployees = useMemo(() => {
+    if (!schedule) return [];
+    const activeInWeek = employees.filter((person) => Object.keys(person.shifts).length > 0);
+    return activeInWeek.length > 0 || shiftsLoading ? activeInWeek : employees;
+  }, [employees, schedule, shiftsLoading]);
+  const scheduleLoading = schedulesLoading || shiftsLoading;
+
   const days = useMemo(() => getScheduleDays(schedule), [schedule]);
+  const effectiveDayKey = useMemo(
+    () => (selectedDayKey === "all" || days.some((day) => day.key === selectedDayKey) ? selectedDayKey : "all"),
+    [days, selectedDayKey],
+  );
+  const effectiveDayStatus: DayStatusFilter = effectiveDayKey === "all" ? "all" : dayStatusFilter;
   const sessionUserId = session?.user.id;
   const sessionAccessToken = session?.access_token;
 
@@ -451,8 +532,8 @@ export default function Home() {
     [employees, linkedEmployee],
   );
   const selectedEmployee = useMemo(
-    () => employees.find((person) => person.id === selectedEmployeeId) ?? null,
-    [employees, selectedEmployeeId],
+    () => weekEmployees.find((person) => person.id === selectedEmployeeId) ?? null,
+    [selectedEmployeeId, weekEmployees],
   );
 
   // Limpiar cualquier identidad heredada en localStorage cuando se inicia la app
@@ -480,14 +561,21 @@ export default function Home() {
       } else {
         setAccessContext(null);
         setAccessError("");
-        setSchedule(null);
-        setEmployees([]);
+        setSchedulesList([]);
+        setSelectedScheduleId(null);
+        setWeekRangeFilter("all");
+        setSelectedBranch("all");
+        setEmployeesBase([]);
+        setShiftsByEmployee({});
         setScheduleError("");
         setCoupons([]);
         setCouponsError("");
         setUnclaimedEmployees([]);
         setAdminUsers([]);
         setAdminEmployees([]);
+        setSelectedEmployeeId(null);
+        setSelectedDayKey("all");
+        setDayStatusFilter("all");
         setActiveSection("schedules");
       }
     });
@@ -559,81 +647,105 @@ export default function Home() {
     };
   }, [accessRefresh, sessionAccessToken, sessionUserId]);
 
-  // Cargar horarios solo si los permisos lo permiten
+  // Cargar historial de semanas y empleados base si los permisos lo permiten
   useEffect(() => {
     if (!supabase || !sessionUserId || !accessContext?.permissions.view_team_schedules) return;
 
     const client = supabase;
     let active = true;
-    async function loadScheduleData() {
-      setScheduleLoading(true);
+    async function loadScheduleDirectory() {
+      setSchedulesLoading(true);
       setScheduleError("");
-      setSchedule(null);
-      setEmployees([]);
       try {
-        const [scheduleResult, employeeResult] = await Promise.all([
+        const [schedulesResult, employeeResult] = await Promise.all([
           client
             .from("schedules")
             .select("id, branch_name, week_start_date, week_end_date, original_filename, created_at")
             .order("week_start_date", { ascending: false })
-            .limit(1)
-            .maybeSingle(),
+            .limit(100),
           client.from("employees").select("id, full_name, role").order("full_name"),
         ]);
-        if (scheduleResult.error) throw scheduleResult.error;
+        if (schedulesResult.error) throw schedulesResult.error;
         if (employeeResult.error) throw employeeResult.error;
         if (!active) return;
 
-        const latestSchedule = scheduleResult.data as Schedule | null;
+        const availableSchedules = (schedulesResult.data as Schedule[] | null) ?? [];
         const employeeRows = employeeResult.data ?? [];
-        let shiftRows: { employee_id: string; work_date: string; start_time: string | null; end_time: string | null; is_day_off: boolean; day_label: string | null }[] = [];
 
-        if (latestSchedule) {
-          const shiftResult = await client
-            .from("shifts")
-            .select("employee_id, work_date, start_time, end_time, is_day_off, day_label")
-            .eq("schedule_id", latestSchedule.id)
-            .order("work_date");
-          if (shiftResult.error) throw shiftResult.error;
-          shiftRows = shiftResult.data ?? [];
-        }
-
-        if (!active) return;
-        const shiftsByEmployee = new Map<string, Record<string, EmployeeShift>>();
-        for (const shift of shiftRows) {
-          const shifts = shiftsByEmployee.get(shift.employee_id) ?? {};
-          shifts[shift.work_date] = {
-            startTime: shift.start_time,
-            endTime: shift.end_time,
-            isDayOff: shift.is_day_off,
-            dayLabel: shift.day_label,
-          };
-          shiftsByEmployee.set(shift.employee_id, shifts);
-        }
-
-        setSchedule(latestSchedule);
-        setEmployees(
+        setTodayIso(getLocalTodayIso());
+        setSchedulesList(availableSchedules);
+        setEmployeesBase(
           employeeRows.map((person) => ({
             id: person.id,
             name: person.full_name,
             role: person.role || "Personal",
             initials: getInitials(person.full_name),
-            shifts: shiftsByEmployee.get(person.id) ?? {},
           })),
         );
+        if (availableSchedules.length === 0) {
+          setShiftsByEmployee({});
+        }
       } catch (error: unknown) {
         if (!active) return;
         setScheduleError(error instanceof Error ? error.message : "No se pudieron cargar los horarios desde Supabase.");
       } finally {
-        if (active) setScheduleLoading(false);
+        if (active) setSchedulesLoading(false);
       }
     }
 
-    void loadScheduleData();
+    void loadScheduleDirectory();
     return () => {
       active = false;
     };
   }, [accessContext?.permissions.view_team_schedules, scheduleRefresh, sessionUserId, supabase]);
+
+  // Cargar turnos correspondientes a la semana seleccionada
+  const activeScheduleId = schedule?.id ?? null;
+  useEffect(() => {
+    if (!supabase || !sessionUserId || !accessContext?.permissions.view_team_schedules || !activeScheduleId) {
+      return;
+    }
+
+    const client = supabase;
+    const scheduleIdToLoad = activeScheduleId;
+    let active = true;
+    async function loadShiftsForSelectedWeek() {
+      setShiftsLoading(true);
+      setScheduleError("");
+      try {
+        const shiftResult = await client
+          .from("shifts")
+          .select("employee_id, work_date, start_time, end_time, is_day_off, day_label")
+          .eq("schedule_id", scheduleIdToLoad)
+          .order("work_date");
+        if (shiftResult.error) throw shiftResult.error;
+        if (!active) return;
+
+        const nextShifts: Record<string, Record<string, EmployeeShift>> = {};
+        for (const shift of shiftResult.data ?? []) {
+          const employeeShifts = nextShifts[shift.employee_id] ?? {};
+          employeeShifts[shift.work_date] = {
+            startTime: shift.start_time,
+            endTime: shift.end_time,
+            isDayOff: shift.is_day_off,
+            dayLabel: shift.day_label,
+          };
+          nextShifts[shift.employee_id] = employeeShifts;
+        }
+        setShiftsByEmployee(nextShifts);
+      } catch (error: unknown) {
+        if (!active) return;
+        setScheduleError(error instanceof Error ? error.message : "No se pudieron cargar los turnos de la semana seleccionada.");
+      } finally {
+        if (active) setShiftsLoading(false);
+      }
+    }
+
+    void loadShiftsForSelectedWeek();
+    return () => {
+      active = false;
+    };
+  }, [accessContext?.permissions.view_team_schedules, activeScheduleId, scheduleRefresh, sessionUserId, supabase]);
 
   useEffect(() => {
     if (
@@ -759,42 +871,45 @@ export default function Home() {
   const employeeSearch = useMemo(
     () =>
       searchNames(
-        employees.map((person) => ({
+        weekEmployees.map((person) => ({
           id: person.id,
           fullName: person.name,
           role: getEmployeeRoleLabel(person.role),
         })),
         query,
       ),
-    [employees, query],
+    [weekEmployees, query],
   );
   const searchedEmployees = useMemo(() => {
     const matchIds = new Set(employeeSearch.matches.map((person) => person.id));
-    return employees.filter((person) => matchIds.has(person.id));
-  }, [employeeSearch.matches, employees]);
+    return weekEmployees.filter((person) => matchIds.has(person.id));
+  }, [employeeSearch.matches, weekEmployees]);
+  const dayPresence = useMemo(
+    () => partitionDayPresence(searchedEmployees, effectiveDayKey),
+    [effectiveDayKey, searchedEmployees],
+  );
   const filteredEmployees = useMemo(() => {
-    return searchedEmployees.filter((person) => {
-      if (selectedDayKey === "all") return true;
-      const shift = person.shifts[selectedDayKey];
-      return Boolean(shift && !shift.isDayOff);
-    });
-  }, [searchedEmployees, selectedDayKey]);
+    if (effectiveDayKey === "all") return searchedEmployees;
+    if (effectiveDayStatus === "working") return dayPresence.working;
+    if (effectiveDayStatus === "off") return dayPresence.off;
+    return [...dayPresence.working, ...dayPresence.off];
+  }, [dayPresence, effectiveDayKey, effectiveDayStatus, searchedEmployees]);
   const employeeSearchSuggestions = useMemo(() => {
     const suggestionIds = new Set(employeeSearch.suggestions.map((person) => person.id));
-    return employees.filter((person) => suggestionIds.has(person.id));
-  }, [employeeSearch.suggestions, employees]);
+    return weekEmployees.filter((person) => suggestionIds.has(person.id));
+  }, [employeeSearch.suggestions, weekEmployees]);
   const visibleDays = useMemo(
-    () => (selectedDayKey === "all" ? days : days.filter((day) => day.key === selectedDayKey)),
-    [days, selectedDayKey],
+    () => (effectiveDayKey === "all" ? days : days.filter((day) => day.key === effectiveDayKey)),
+    [days, effectiveDayKey],
   );
   const employeeGroups = useMemo(() => {
     const groups = new Map<string, Employee[]>();
-    for (const person of searchedEmployees) {
+    for (const person of filteredEmployees) {
       const initial = normalizeName(person.name).charAt(0).toLocaleUpperCase("es-MX") || "#";
       groups.set(initial, [...(groups.get(initial) ?? []), person]);
     }
     return Array.from(groups, ([initial, people]) => ({ initial, people }));
-  }, [searchedEmployees]);
+  }, [filteredEmployees]);
 
   async function handleClaimEmployee(employeeId: string) {
     if (!supabase) return;
@@ -950,12 +1065,18 @@ export default function Home() {
       }
       setSession(null);
       setAccessContext(null);
-      setSchedule(null);
-      setEmployees([]);
+      setSchedulesList([]);
+      setSelectedScheduleId(null);
+      setWeekRangeFilter("all");
+      setSelectedBranch("all");
+      setEmployeesBase([]);
+      setShiftsByEmployee({});
       setScheduleError("");
       setCoupons([]);
       setCouponsError("");
       setSelectedEmployeeId(null);
+      setSelectedDayKey("all");
+      setDayStatusFilter("all");
       setClaimNotice("");
       setClaimError("");
       setActiveSection("schedules");
@@ -1040,9 +1161,14 @@ export default function Home() {
       }
 
       setUploadNotice(
-        `Horario publicado: ${result.employeeCount ?? 0} personas, ${formatDateRange(result.weekStartDate ?? "", result.weekEndDate ?? "")}.`,
+        `${result.replaced ? "Semana reemplazada" : "Horario publicado"}: ${result.employeeCount ?? 0} personas, ${formatDateRange(result.weekStartDate ?? "", result.weekEndDate ?? "")}.`,
       );
       if (result.cleanupWarning) setUploadNotice((message) => `${message} ${result.cleanupWarning}`);
+      setWeekRangeFilter("all");
+      setSelectedBranch("all");
+      if (result.scheduleId) {
+        setSelectedScheduleId(result.scheduleId);
+      }
       setScheduleRefresh((current) => current + 1);
       setAdminRefresh((current) => current + 1);
       closeUploader();
@@ -1100,19 +1226,190 @@ export default function Home() {
     );
   }
 
-  function renderDayFilter() {
+  function handleJumpToCurrentWeek() {
+    setWeekRangeFilter("all");
+    setSelectedBranch("all");
+    setSelectedScheduleId(currentOrLatestScheduleId);
+  }
+
+  function renderWeekHistoryBar(isMobile = false) {
+    if (schedulesLoading && schedulesList.length === 0) {
+      return (
+        <section className={`week-history-bar ${isMobile ? "mobile-week-history" : ""}`} aria-label="Historial de semanas">
+          <p className="no-schedule-message">Cargando historial de semanas…</p>
+        </section>
+      );
+    }
+
+    if (schedulesList.length === 0) {
+      return (
+        <section className={`week-history-bar empty-history ${isMobile ? "mobile-week-history" : ""}`} aria-label="Historial de semanas">
+          <div className="week-history-empty">
+            <strong>Sin historial de semanas</strong>
+            <span>Todavía no hay semanas publicadas en Supabase.</span>
+          </div>
+        </section>
+      );
+    }
+
+    const isViewingCurrent = Boolean(schedule && schedule.id === currentOrLatestScheduleId && weekRangeFilter !== "past");
+
     return (
-      <label className="day-filter">
-        <span>Mostrar</span>
-        <select value={selectedDayKey} onChange={(event) => setSelectedDayKey(event.target.value)} disabled={!schedule}>
-          <option value="all">Toda la semana</option>
-          {days.map((day) => (
-            <option key={day.key} value={day.key}>
-              {day.weekday} {day.dayNumber}
-            </option>
-          ))}
-        </select>
-      </label>
+      <section className={`week-history-bar ${isMobile ? "mobile-week-history" : ""}`} aria-label="Selector e historial de semanas">
+        <div className="week-history-top">
+          <div className="week-range-tabs" role="tablist" aria-label="Filtrar semanas por periodo">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={weekRangeFilter === "all"}
+              className={weekRangeFilter === "all" ? "selected" : ""}
+              onClick={() => setWeekRangeFilter("all")}
+            >
+              Todas ({schedulesList.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={weekRangeFilter === "current"}
+              className={weekRangeFilter === "current" ? "selected" : ""}
+              onClick={() => setWeekRangeFilter("current")}
+            >
+              Actual
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={weekRangeFilter === "past"}
+              className={weekRangeFilter === "past" ? "selected" : ""}
+              onClick={() => setWeekRangeFilter("past")}
+            >
+              Semanas pasadas ({pastSchedulesCount})
+            </button>
+          </div>
+
+          {!isViewingCurrent && currentOrLatestScheduleId && (
+            <button type="button" className="week-current-jump" onClick={handleJumpToCurrentWeek}>
+              Ir a semana actual
+            </button>
+          )}
+        </div>
+
+        {filteredSchedules.length === 0 ? (
+          <div className="week-history-empty">
+            <strong>No hay semanas pasadas registradas todavía.</strong>
+            <span>Las semanas anteriores aparecerán aquí conforme se publiquen nuevos horarios.</span>
+            <button type="button" className="cancel-button" onClick={handleJumpToCurrentWeek}>
+              Ver semana actual
+            </button>
+          </div>
+        ) : (
+          <div className="week-history-controls">
+            {branches.length > 1 && (
+              <label className="week-branch-filter">
+                <span>Sucursal</span>
+                <select value={selectedBranch} onChange={(event) => setSelectedBranch(event.target.value)}>
+                  <option value="all">Todas las sucursales</option>
+                  {branches.map((branch) => (
+                    <option key={branch} value={branch}>
+                      {branch}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            <label className="week-selector-field">
+              <span>Semana consultada</span>
+              <select
+                value={schedule?.id ?? ""}
+                onChange={(event) => setSelectedScheduleId(event.target.value)}
+                aria-label="Seleccionar semana publicada"
+              >
+                {filteredSchedules.map((item) => {
+                  const frame = classifyScheduleTimeframe(item, currentOrLatestScheduleId, todayIso);
+                  return (
+                    <option key={item.id} value={item.id}>
+                      {formatDateRange(item.week_start_date, item.week_end_date)} · {getTimeframeBadgeLabel(frame)} ({item.branch_name})
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+
+            <div className="week-nav-buttons">
+              <button
+                type="button"
+                className="cancel-button"
+                disabled={!previousWeekSchedule}
+                onClick={() => previousWeekSchedule && setSelectedScheduleId(previousWeekSchedule.id)}
+                title={previousWeekSchedule ? `Semana anterior: ${formatScheduleRange(previousWeekSchedule)}` : "No hay semana anterior"}
+              >
+                ← Anterior
+              </button>
+              <button
+                type="button"
+                className="cancel-button"
+                disabled={!nextWeekSchedule}
+                onClick={() => nextWeekSchedule && setSelectedScheduleId(nextWeekSchedule.id)}
+                title={nextWeekSchedule ? `Semana siguiente: ${formatScheduleRange(nextWeekSchedule)}` : "Ya estás en la más reciente"}
+              >
+                Siguiente →
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+    );
+  }
+
+  function renderDayFilter(showStatusPills = false) {
+    const totalInDay = dayPresence.workingCount + dayPresence.offCount;
+    return (
+      <div className="day-filter-group">
+        <label className="day-filter">
+          <span>Mostrar</span>
+          <select value={effectiveDayKey} onChange={(event) => setSelectedDayKey(event.target.value)} disabled={!schedule}>
+            <option value="all">Toda la semana</option>
+            {days.map((day) => (
+              <option key={day.key} value={day.key}>
+                {day.weekday} {day.dayNumber}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {showStatusPills && effectiveDayKey !== "all" && schedule && (
+          <div className="day-presence-pills" role="group" aria-label="Filtrar por estado en el día seleccionado">
+            <button
+              type="button"
+              className={`presence-chip presence-all ${effectiveDayStatus === "all" ? "selected" : ""}`}
+              aria-pressed={effectiveDayStatus === "all"}
+              onClick={() => setDayStatusFilter("all")}
+            >
+              <span>Todos</span>
+              <span className="presence-count">{totalInDay}</span>
+            </button>
+            <button
+              type="button"
+              className={`presence-chip presence-working ${effectiveDayStatus === "working" ? "selected" : ""}`}
+              aria-pressed={effectiveDayStatus === "working"}
+              onClick={() => setDayStatusFilter("working")}
+            >
+              <span>Trabajan</span>
+              <span className="presence-count">{dayPresence.workingCount}</span>
+            </button>
+            <button
+              type="button"
+              className={`presence-chip presence-off ${effectiveDayStatus === "off" ? "selected" : ""}`}
+              aria-pressed={effectiveDayStatus === "off"}
+              onClick={() => setDayStatusFilter("off")}
+            >
+              <span>Descansan</span>
+              <span className="presence-count">{dayPresence.offCount}</span>
+            </button>
+          </div>
+        )}
+      </div>
     );
   }
 
@@ -1165,7 +1462,17 @@ export default function Home() {
                             <span className="person-avatar">{person.initials}</span>
                             <span className="directory-person-copy">
                               <strong>{person.name}</strong>
-                              <span>{getEmployeeRoleLabel(person.role)}</span>
+                              <span>
+                                {getEmployeeRoleLabel(person.role)}
+                                {effectiveDayKey !== "all" && (
+                                  <>
+                                    {" · "}
+                                    {person.shifts[effectiveDayKey] && !person.shifts[effectiveDayKey].isDayOff
+                                      ? `Trabaja (${formatShiftRangeOnly(person.shifts[effectiveDayKey])})`
+                                      : formatDayLabelSummary(person.shifts[effectiveDayKey]?.dayLabel ?? "LIB") || "Descansa"}
+                                  </>
+                                )}
+                              </span>
                             </span>
                             <Icon name="chevron" size={16} />
                           </button>
@@ -1256,7 +1563,7 @@ export default function Home() {
               aria-label="Buscar persona en el horario semanal"
             />
           </label>
-          {renderDayFilter()}
+          {renderDayFilter(true)}
         </div>
 
         {scheduleLoading ? (
@@ -1409,7 +1716,7 @@ export default function Home() {
               setActiveSection("schedules");
               setMenuOpen(false);
             }}>
-              <Icon name="users" /> <span className="nav-label">Personal</span> <span className="nav-count">{employees.length}</span>
+              <Icon name="users" /> <span className="nav-label">Personal</span> <span className="nav-count">{weekEmployees.length || employees.length}</span>
             </a>
           )}
           {canViewCoupons && (
@@ -1623,6 +1930,8 @@ export default function Home() {
                 />
               ) : (
                 <>
+                  {renderWeekHistoryBar(false)}
+
                   <section className="my-schedule-card">
                     <div className="personal-card-heading">
                       <span className="personal-icon"><Icon name="user" size={17} /></span>
@@ -1630,6 +1939,11 @@ export default function Home() {
                         <div className="claim-badges">
                           <h2>Mi horario</h2>
                           <RoleBadge role={effectiveRole} />
+                          {selectedTimeframe && (
+                            <span className={`timeframe-badge timeframe-${selectedTimeframe}`}>
+                              {getTimeframeBadgeLabel(selectedTimeframe)}
+                            </span>
+                          )}
                         </div>
                         <p>
                           {linkedEmployee
@@ -1654,13 +1968,13 @@ export default function Home() {
                         <div className="desktop-personal-agenda">
                           {scheduleLoading ? (
                             <p className="no-schedule-message">Cargando horario…</p>
-                          ) : employee && schedule ? (
+                          ) : employee && schedule && Object.keys(employee.shifts).length > 0 ? (
                             renderAgenda(employee)
                           ) : (
                             <p className="no-schedule-message">
                               {schedule
-                                ? `No hay un horario registrado para ${linkedEmployee.fullName} en esta semana.`
-                                : "Todavía no hay una semana publicada en Supabase."}
+                                ? `No hay un horario registrado para ${linkedEmployee.fullName} en la semana del ${formatScheduleRange(schedule)}.`
+                                : "Todavía no hay una semana disponible para mostrar."}
                             </p>
                           )}
                         </div>
@@ -1689,17 +2003,26 @@ export default function Home() {
                     <article className="summary-card">
                       <div className="summary-top"><span className="summary-label">SEMANA DEL</span><span className="summary-icon calendar-bg"><Icon name="calendar" size={18} /></span></div>
                       <strong className="summary-value">{formatScheduleRange(schedule)}</strong>
-                      <span className="summary-note">{schedule ? <><span className="live-dot" /> Horario publicado</> : "Sin semana publicada"}</span>
+                      <span className="summary-note">
+                        {schedule && selectedTimeframe ? (
+                          <>
+                            <span className={selectedTimeframe === "past" ? "history-dot" : "live-dot"} />{" "}
+                            {getTimeframeBadgeLabel(selectedTimeframe)}
+                          </>
+                        ) : (
+                          "Sin semana seleccionada"
+                        )}
+                      </span>
                     </article>
                     <article className="summary-card">
                       <div className="summary-top"><span className="summary-label">PERSONAL</span><span className="summary-icon people-bg"><Icon name="users" size={18} /></span></div>
-                      <strong className="summary-value">{employees.length} <small>personas</small></strong>
-                      <span className="summary-note">Personal registrado</span>
+                      <strong className="summary-value">{weekEmployees.length} <small>personas</small></strong>
+                      <span className="summary-note">En esta semana</span>
                     </article>
                     <article className="summary-card">
                       <div className="summary-top"><span className="summary-label">TURNOS ASIGNADOS</span><span className="summary-icon shift-bg"><Icon name="clock" size={18} /></span></div>
-                      <strong className="summary-value">{employees.reduce((total, person) => total + Object.values(person.shifts).filter((shift) => !shift.isDayOff).length, 0)} <small>turnos</small></strong>
-                      <span className="summary-note">En la semana publicada</span>
+                      <strong className="summary-value">{weekEmployees.reduce((total, person) => total + Object.values(person.shifts).filter((shift) => !shift.isDayOff).length, 0)} <small>turnos</small></strong>
+                      <span className="summary-note">En la semana consultada</span>
                     </article>
                     <article className="summary-card">
                       <div className="summary-top"><span className="summary-label">ÚLTIMA ACTUALIZACIÓN</span><span className="summary-icon update-bg"><Icon name="check" size={18} /></span></div>
@@ -1714,14 +2037,14 @@ export default function Home() {
                     <div className="schedule-heading">
                       <div>
                         <h2>Turnos del equipo</h2>
-                        <p>{schedule ? `${formatScheduleRange(schedule)} · ${schedule.branch_name}` : "Todavía no hay una semana publicada"}</p>
+                        <p>{schedule ? `${formatScheduleRange(schedule)} · ${schedule.branch_name}` : "Sin semana seleccionada"}</p>
                       </div>
                       <div className="schedule-actions">
                         <label className="search-box">
                           <Icon name="search" size={17} />
                           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar persona..." aria-label="Buscar persona" />
                         </label>
-                        {renderDayFilter()}
+                        {renderDayFilter(true)}
                       </div>
                     </div>
 
@@ -1786,9 +2109,17 @@ export default function Home() {
                     </div>
                     <div className="table-footer">
                       <span>
-                        Mostrando <strong>{filteredEmployees.length}</strong> de {employees.length} personas
+                        Mostrando <strong>{filteredEmployees.length}</strong> de {weekEmployees.length} personas
                       </span>
-                      <button type="button" className="view-all" onClick={() => setQuery("")}>
+                      <button
+                        type="button"
+                        className="view-all"
+                        onClick={() => {
+                          setQuery("");
+                          setSelectedDayKey("all");
+                          setDayStatusFilter("all");
+                        }}
+                      >
                         Ver todo el equipo <Icon name="arrow" size={14} />
                       </button>
                     </div>
@@ -1923,16 +2254,27 @@ export default function Home() {
                   />
                 ) : (
                   <>
+                    {renderWeekHistoryBar(true)}
+
                     <section className="mobile-week-card">
                       <div className="mobile-week-top">
                         <span className="summary-icon calendar-bg"><Icon name="calendar" size={17} /></span>
-                        <span className="week-live">{schedule ? <><span className="live-dot" /> SEMANA PUBLICADA</> : "SIN SEMANA PUBLICADA"}</span>
+                        <span className="week-live">
+                          {schedule && selectedTimeframe ? (
+                            <>
+                              <span className={selectedTimeframe === "past" ? "history-dot" : "live-dot"} />{" "}
+                              {getTimeframeBadgeLabel(selectedTimeframe).toUpperCase()}
+                            </>
+                          ) : (
+                            "SIN SEMANA DISPONIBLE"
+                          )}
+                        </span>
                       </div>
                       <strong>{formatScheduleRange(schedule)}</strong>
                       <span>
                         {schedule
                           ? `${schedule.branch_name} · ${getEmployeeRoleLabel(linkedEmployee?.role ?? employee?.role ?? ROLE_LABELS[effectiveRole])}`
-                          : "Tu horario está por publicarse"}
+                          : "Selecciona o publica una semana para ver turnos"}
                       </span>
                     </section>
 
@@ -1946,13 +2288,13 @@ export default function Home() {
                       {linkedEmployee ? (
                         scheduleLoading ? (
                           <p className="no-schedule-message">Cargando horario…</p>
-                        ) : employee && schedule ? (
+                        ) : employee && schedule && Object.keys(employee.shifts).length > 0 ? (
                           renderAgenda(employee)
                         ) : (
                           <p className="no-schedule-message">
                             {schedule
-                              ? `No hay un horario registrado para ${linkedEmployee.fullName} en esta semana.`
-                              : "Todavía no hay una semana publicada en Supabase."}
+                              ? `No hay un horario registrado para ${linkedEmployee.fullName} en la semana del ${formatScheduleRange(schedule)}.`
+                              : "Todavía no hay una semana disponible para mostrar."}
                           </p>
                         )
                       ) : (

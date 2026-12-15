@@ -59,7 +59,7 @@ export async function POST(request: Request) {
     return Response.json({ error: `No se pudo subir el PDF a Storage: ${storageError.message}` }, { status: 502 });
   }
 
-  const { error: publishError } = await authorization.adminClient.rpc("publish_schedule", {
+  const { data: publishedScheduleId, error: publishError } = await authorization.adminClient.rpc("publish_schedule", {
     p_branch_name: schedule.branchName,
     p_week_start_date: schedule.weekStartDate,
     p_week_end_date: schedule.weekEndDate,
@@ -97,6 +97,8 @@ export async function POST(request: Request) {
 
   return Response.json({
     ok: true,
+    scheduleId: typeof publishedScheduleId === "string" ? publishedScheduleId : existingSchedule?.id ?? null,
+    replaced: Boolean(existingSchedule),
     employeeCount: schedule.employees.length,
     weekStartDate: schedule.weekStartDate,
     weekEndDate: schedule.weekEndDate,

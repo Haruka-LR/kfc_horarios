@@ -29,7 +29,7 @@ Consulta la guía completa en [`docs/PERMISOS_Y_USUARIOS.md`](./docs/PERMISOS_Y_
 - Usuarios sin vínculo (`unlinked`) solo ven el flujo para reclamar su perfil disponible (`claim_employee_profile`) y no pueden consultar turnos ni horarios hasta vincularse o tener rol administrativo.
 - Las cuentas con rol `admin` tienen acceso al panel **Usuarios y roles** para promover roles, vincular/desvincular cuentas y editar puestos operativos.
 - El registro solo pide correo y contraseña. Después, la cuenta se vincula eligiendo el nombre registrado en el horario; la búsqueda tolera mayúsculas, acentos, fragmentos, errores leves y palabras en otro orden, y muestra opciones o sugerencias cercanas cuando corresponde.
-- Con permiso para ver al equipo, **Directorio de personal** permite buscar por nombre o área y abrir el horario de cualquier persona de la semana publicada. El filtro de día aplica a **Mi horario**, al directorio y a la tabla del equipo.
+- Con permiso para ver al equipo, **Directorio de personal** permite buscar por nombre o área y abrir el horario de cualquier persona de la semana seleccionada. El filtro de día muestra colaboradores que trabajan y descansan ese día (con conteo y filtro por estado), y el selector de historial permite consultar semanas anteriores, filtrar por semanas pasadas o volver rápido a la semana actual.
 - **Mis cupones** muestra la imagen del beneficio asignado al empleado, junto con su vigencia, fuente y condiciones. Administradores y gerentes pueden asignar un cupón a todos los empleados o a uno específico, y consultar, editar o eliminar el grupo completo; las imágenes se almacenan en el bucket privado `coupon-images` y se entregan mediante URLs firmadas temporales.
 
 ## Vercel
@@ -39,7 +39,6 @@ En **Project → Settings → Environment Variables**, agrega las variables de [
 ## Pendiente
 
 - Permitir corregir celdas detectadas antes de confirmar y añadir OCR si llegan PDFs escaneados.
-- Añadir selector e historial de semanas. El panel actualmente muestra la última semana publicada.
 - Probar en producción el correo administrador, la clave secreta del servidor, el bucket privado, el flujo de vinculación y las redirecciones de autenticación.
 
 La clave secreta de servidor nunca debe exponerse al cliente.
