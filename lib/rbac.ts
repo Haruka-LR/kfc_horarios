@@ -7,6 +7,7 @@ export type PermissionKey =
   | "claim_employee_profile"
   | "publish_schedules"
   | "manage_users"
+  | "view_coupons"
   | "manage_coupons";
 
 export type PermissionMap = Record<PermissionKey, boolean>;
@@ -19,9 +20,9 @@ export const ROLE_LABELS: Record<EffectiveAccessRole, string> = {
 };
 
 export const ROLE_DESCRIPTIONS: Record<EffectiveAccessRole, string> = {
-  admin: "Control total: consulta y publica horarios, administra usuarios, roles y vinculaciones.",
-  manager: "Consulta horarios del equipo y publica o reemplaza horarios semanales en PDF.",
-  employee: "Consulta su propio horario vinculado y los turnos de sus compañeros en solo lectura.",
+  admin: "Control total: consulta horarios y cupones, publica horarios y administra usuarios, roles y vinculaciones.",
+  manager: "Consulta horarios y cupones del equipo y publica o reemplaza horarios semanales en PDF.",
+  employee: "Consulta su propio horario, los turnos de sus compañeros y los cupones asignados a su perfil.",
   unlinked: "Cuenta sin empleado vinculado: solo puede vincular su perfil disponible o esperar asignación.",
 };
 
@@ -31,7 +32,8 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   claim_employee_profile: "Vincular cuenta a empleado libre",
   publish_schedules: "Cargar y publicar horarios PDF",
   manage_users: "Administrar usuarios, roles y vínculos",
-  manage_coupons: "Administrar cupones (módulo futuro)",
+  view_coupons: "Ver cupones asignados",
+  manage_coupons: "Administrar cupones",
 };
 
 export const PERMISSION_MATRIX: Record<EffectiveAccessRole, PermissionMap> = {
@@ -41,6 +43,7 @@ export const PERMISSION_MATRIX: Record<EffectiveAccessRole, PermissionMap> = {
     claim_employee_profile: true,
     publish_schedules: true,
     manage_users: true,
+    view_coupons: true,
     manage_coupons: true,
   },
   manager: {
@@ -49,7 +52,8 @@ export const PERMISSION_MATRIX: Record<EffectiveAccessRole, PermissionMap> = {
     claim_employee_profile: true,
     publish_schedules: true,
     manage_users: false,
-    manage_coupons: false,
+    view_coupons: true,
+    manage_coupons: true,
   },
   employee: {
     view_own_schedule: true,
@@ -57,6 +61,7 @@ export const PERMISSION_MATRIX: Record<EffectiveAccessRole, PermissionMap> = {
     claim_employee_profile: false,
     publish_schedules: false,
     manage_users: false,
+    view_coupons: true,
     manage_coupons: false,
   },
   unlinked: {
@@ -65,6 +70,7 @@ export const PERMISSION_MATRIX: Record<EffectiveAccessRole, PermissionMap> = {
     claim_employee_profile: true,
     publish_schedules: false,
     manage_users: false,
+    view_coupons: false,
     manage_coupons: false,
   },
 };

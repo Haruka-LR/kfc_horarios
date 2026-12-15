@@ -41,9 +41,10 @@ La fuente única de verdad en código está en `PERMISSION_MATRIX` dentro de [`l
 | **Auto-vincular perfil disponible** (`claim_employee_profile`) | Sí *(opcional)* | Sí *(opcional)* | No *(ya vinculado)* | Sí |
 | **Cargar y publicar horarios PDF** (`publish_schedules`) | Sí | Sí | No | No |
 | **Administrar usuarios, roles y vínculos** (`manage_users`) | Sí | No | No | No |
-| **Administrar cupones** (`manage_coupons`, reservado) | Sí | No | No | No |
+| **Ver cupones asignados** (`view_coupons`) | Sí | Sí | Sí | No |
+| **Administrar cupones** (`manage_coupons`) | Sí | Sí | No | No |
 
-> **Nota sobre `manage_coupons`**: queda definido en la matriz y en el contrato de `/api/auth/me` para habilitar módulos futuros (por ejemplo gestión de cupones o beneficios) sin rediseñar el esquema de permisos.
+Los empleados solo pueden consultar cupones asociados a su empleado vinculado. Administradores y gerentes pueden consultar todos los cupones asignados y administrar el CRUD completo mediante `/api/coupons`. La escritura directa sigue bloqueada para usuarios autenticados.
 
 ---
 
@@ -57,8 +58,19 @@ Definida en [`supabase/schema.sql`](../supabase/schema.sql) bajo principio de m�
   - Un usuario recién registrado sin empleado vinculado (`unlinked`) **no** puede consultar turnos ni horarios de la sucursal hasta vincular su perfil o recibir un rol superior.
 - `public.user_profiles`:
   - Cada usuario solo puede leer su propia fila (`user_id = auth.uid()`), salvo un `admin` (`public.is_admin()`), quien puede leer todas.
+- `public.coupons`:
+  - Cada empleado vinculado solo puede leer cupones cuyo `employee_id` corresponde a `employees.auth_user_id = auth.uid()`.
+  - Administradores y gerentes pueden leer todos los cupones.
 - Escrituras directas (`INSERT` / `UPDATE` / `DELETE`):
   - Revocadas para `anon` y `authenticated` en todas las tablas. Toda mutación ocurre vía RPCs `SECURITY DEFINER` controladas o endpoints Next.js validados con `service_role`.
+
+### Modelo de cupones
+
+La tabla `public.coupons` relaciona cada beneficio con `employees.id` y usa `coupon_group_id` para agrupar una asignación global. Administradores y gerentes pueden crear el cupón para todos los empleados o para uno específico; el servidor genera una fila por destinatario con el mismo código, datos e imagen. Editar o eliminar una tarjeta afecta todas las filas del grupo. Las imágenes se guardan en el bucket privado `coupon-images`; `/api/coupons` genera URLs firmadas temporales para que cada usuario autorizado las consulte. El estado visible se calcula en la aplicación:
+
+- `Activo`: dentro del periodo de vigencia y sin uso.
+- `Vencido`: terminó `valid_until`.
+- `Próximamente`: comienza después de `valid_from`.
 
 ### RPCs seguras para auto-vinculación
 1. `public.list_unclaimed_employees()`:

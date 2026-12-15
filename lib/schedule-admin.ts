@@ -257,3 +257,30 @@ export async function authorizeSystemAdmin(request: Request): Promise<Authorizat
     context,
   };
 }
+
+export async function authorizeCouponManager(request: Request): Promise<AuthorizationResult> {
+  const result = await resolveAuthenticatedContext(request);
+  if (!result.ok) return { authorized: false, response: result.response };
+
+  const { context } = result;
+  if (!context.user.email_confirmed_at) {
+    return {
+      authorized: false,
+      response: Response.json({ error: "Confirma tu correo antes de administrar cupones." }, { status: 403 }),
+    };
+  }
+
+  if (!context.permissions.manage_coupons) {
+    return {
+      authorized: false,
+      response: Response.json({ error: "Tu cuenta no está autorizada para administrar cupones." }, { status: 403 }),
+    };
+  }
+
+  return {
+    authorized: true,
+    user: context.user,
+    adminClient: context.adminClient,
+    context,
+  };
+}

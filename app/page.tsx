@@ -14,6 +14,7 @@ import {
   type AdminUserRecord,
   type UnclaimedEmployee,
 } from "@/components/AccessPanels";
+import { CouponsPanel, type CouponRecord } from "@/components/CouponsPanel";
 import { ROLE_LABELS } from "@/lib/rbac";
 import scheduleAnimation from "@/lib/schedule-animation.json";
 import { MAX_SCHEDULE_PDF_BYTES } from "@/lib/schedule-constants";
@@ -40,7 +41,8 @@ type IconName =
   | "eye"
   | "eyeOff"
   | "shield"
-  | "menu";
+  | "menu"
+  | "ticket";
 
 type Employee = {
   id: string;
@@ -69,7 +71,7 @@ type ScheduleRequestResponse = {
   weekEndDate?: string;
   cleanupWarning?: string;
 };
-type AppSection = "schedules" | "admin" | "permissions";
+type AppSection = "schedules" | "coupons" | "admin" | "permissions";
 
 function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   const paths: Record<IconName, React.ReactNode> = {
@@ -92,6 +94,7 @@ function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
     eyeOff: <><path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8" /><path d="M9.9 5.2A10 10 0 0 1 12 5c6.5 0 10 7 10 7a14 14 0 0 1-3.1 3.8M6.2 6.2C3.5 8 2 12 2 12s3.5 7 10 7c1.3 0 2.5-.3 3.5-.8" /></>,
     shield: <><path d="M12 3 5 6v6c0 5 3.4 8.7 7 10 3.6-1.3 7-5 7-10V6l-7-3Z" /><path d="m9.5 12 1.8 1.8L15 10" /></>,
     menu: <><path d="M4 7h16M4 12h16M4 17h16" /></>,
+    ticket: <><path d="M3 9a2 2 0 0 0 0 4v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4a2 2 0 0 0 0-4V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v4Z" /><path d="M13 5v2M13 11v2M13 17v2" /></>,
   };
 
   return (
@@ -370,6 +373,13 @@ export default function Home() {
   const [scheduleLoading, setScheduleLoading] = useState(false);
   const [scheduleError, setScheduleError] = useState("");
   const [scheduleRefresh, setScheduleRefresh] = useState(0);
+  const [coupons, setCoupons] = useState<CouponRecord[]>([]);
+  const [couponsLoading, setCouponsLoading] = useState(false);
+  const [couponsError, setCouponsError] = useState("");
+  const [couponRefresh, setCouponRefresh] = useState(0);
+  const [couponBusy, setCouponBusy] = useState(false);
+  const [couponNotice, setCouponNotice] = useState("");
+  const [couponActionError, setCouponActionError] = useState("");
 
   const [adminUsers, setAdminUsers] = useState<AdminUserRecord[]>([]);
   const [adminEmployees, setAdminEmployees] = useState<AdminEmployeeRecord[]>([]);
@@ -420,6 +430,8 @@ export default function Home() {
         setSchedule(null);
         setEmployees([]);
         setScheduleError("");
+        setCoupons([]);
+        setCouponsError("");
         setUnclaimedEmployees([]);
         setAdminUsers([]);
         setAdminEmployees([]);
@@ -452,8 +464,13 @@ export default function Home() {
     function closeOnEscape(event: KeyboardEvent) {
       if (event.key === "Escape") setMenuOpen(false);
     }
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", closeOnEscape);
+    };
   }, [menuOpen]);
 
   // Cargar contexto autoritativo de rol, permisos y empleado vinculado
@@ -564,6 +581,47 @@ export default function Home() {
       active = false;
     };
   }, [accessContext?.permissions.view_team_schedules, scheduleRefresh, sessionUserId, supabase]);
+
+  useEffect(() => {
+    if (
+      !supabase ||
+      !sessionUserId ||
+      activeSection !== "coupons" ||
+      !accessContext?.permissions.view_coupons
+    ) {
+      return;
+    }
+
+    const client = supabase;
+    let active = true;
+    async function loadCoupons() {
+      setCouponsLoading(true);
+      setCouponsError("");
+      try {
+        const { data: sessionData, error: sessionError } = await client.auth.getSession();
+        if (sessionError) throw sessionError;
+        if (!sessionData.session) throw new Error("Tu sesión expiró. Inicia sesión de nuevo.");
+        const response = await fetch("/api/coupons", {
+          headers: { Authorization: `Bearer ${sessionData.session.access_token}` },
+          cache: "no-store",
+        });
+        const result = (await response.json()) as { coupons?: CouponRecord[]; error?: string };
+        if (!response.ok) throw new Error(result.error ?? "No se pudieron cargar tus cupones.");
+        if (!active) return;
+        setCoupons(result.coupons ?? []);
+      } catch (error: unknown) {
+        if (!active) return;
+        setCouponsError(error instanceof Error ? error.message : "No se pudieron cargar tus cupones.");
+      } finally {
+        if (active) setCouponsLoading(false);
+      }
+    }
+
+    void loadCoupons();
+    return () => {
+      active = false;
+    };
+  }, [accessContext?.permissions.view_coupons, activeSection, couponRefresh, sessionUserId, supabase]);
 
   // Cargar perfiles libres cuando la cuenta aún no tiene empleado vinculado
   useEffect(() => {
@@ -720,12 +778,65 @@ export default function Home() {
       if (!response.ok) {
         throw new Error(data.error ?? "No se pudo completar la acción administrativa.");
       }
+
       setAdminNotice("Cambio guardado en Supabase.");
       setAdminRefresh((current) => current + 1);
       setAccessRefresh((current) => current + 1);
       setScheduleRefresh((current) => current + 1);
     } catch (error: unknown) {
       setAdminError(error instanceof Error ? error.message : "No se pudo guardar el cambio.");
+    }
+  }
+
+  async function handleCouponSave(formData: FormData, couponId?: string) {
+    if (!supabase) throw new Error("Supabase no está configurado.");
+    setCouponBusy(true);
+    setCouponActionError("");
+    setCouponNotice("");
+    try {
+      const { data, error } = await supabase.auth.getSession();
+      if (error) throw error;
+      if (!data.session) throw new Error("Tu sesión expiró. Inicia sesión de nuevo.");
+      if (couponId) formData.set("couponId", couponId);
+      const response = await fetch("/api/coupons", {
+        method: couponId ? "PATCH" : "POST",
+        headers: { Authorization: `Bearer ${data.session.access_token}` },
+        body: formData,
+      });
+      const result = (await response.json()) as { error?: string; cleanupWarning?: string };
+      if (!response.ok) throw new Error(result.error ?? "No se pudo guardar el cupón.");
+      setCouponNotice(couponId ? "Cupón actualizado correctamente." : "Cupón creado correctamente.");
+      setCouponRefresh((current) => current + 1);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : "No se pudo guardar el cupón.";
+      setCouponActionError(message);
+      throw new Error(message);
+    } finally {
+      setCouponBusy(false);
+    }
+  }
+
+  async function handleCouponDelete(couponId: string) {
+    if (!supabase) return;
+    setCouponBusy(true);
+    setCouponActionError("");
+    setCouponNotice("");
+    try {
+      const { data, error } = await supabase.auth.getSession();
+      if (error) throw error;
+      if (!data.session) throw new Error("Tu sesión expiró. Inicia sesión de nuevo.");
+      const response = await fetch(`/api/coupons?couponId=${encodeURIComponent(couponId)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${data.session.access_token}` },
+      });
+      const result = (await response.json()) as { error?: string; cleanupWarning?: string };
+      if (!response.ok) throw new Error(result.error ?? "No se pudo eliminar el cupón.");
+      setCouponNotice(result.cleanupWarning ?? "Cupón eliminado correctamente.");
+      setCouponRefresh((current) => current + 1);
+    } catch (error: unknown) {
+      setCouponActionError(error instanceof Error ? error.message : "No se pudo eliminar el cupón.");
+    } finally {
+      setCouponBusy(false);
     }
   }
 
@@ -789,6 +900,8 @@ export default function Home() {
       setSchedule(null);
       setEmployees([]);
       setScheduleError("");
+      setCoupons([]);
+      setCouponsError("");
       setSelectedEmployeeId(null);
       setClaimNotice("");
       setClaimError("");
@@ -1164,6 +1277,13 @@ export default function Home() {
   const canViewTeam = Boolean(permissions?.view_team_schedules);
   const canPublish = Boolean(permissions?.publish_schedules);
   const canManageUsers = Boolean(permissions?.manage_users);
+  const canViewCoupons = Boolean(permissions?.view_coupons);
+  const canManageCoupons = Boolean(permissions?.manage_coupons);
+  const canViewAllCoupons = effectiveRole === "admin" || effectiveRole === "manager";
+  const employeeNames = Object.fromEntries(
+    employees.map((person) => [person.id, person.name]),
+  ) as Record<string, string>;
+  const couponEmployees = employees.map((person) => ({ id: person.id, fullName: person.name }));
   const sessionFullName =
     typeof session.user.user_metadata?.full_name === "string" && session.user.user_metadata.full_name.trim()
       ? session.user.user_metadata.full_name.trim()
@@ -1175,6 +1295,8 @@ export default function Home() {
       ? "Administración de usuarios"
       : activeSection === "permissions"
         ? "Permisos y perfil"
+        : activeSection === "coupons"
+          ? "Mis cupones"
         : "Horario semanal";
 
   return (
@@ -1187,7 +1309,7 @@ export default function Home() {
           onClick={() => setMenuOpen(false)}
         />
       )}
-      <aside className={`sidebar ${menuOpen ? "menu-open" : ""}`}>
+      <aside id="app-navigation" className={`sidebar ${menuOpen ? "menu-open" : ""}`}>
         <button
           type="button"
           className="sidebar-close"
@@ -1227,6 +1349,18 @@ export default function Home() {
             }}>
               <Icon name="users" /> <span className="nav-label">Personal</span> <span className="nav-count">{employees.length}</span>
             </a>
+          )}
+          {canViewCoupons && (
+            <button
+              type="button"
+              className={`nav-link nav-button ${activeSection === "coupons" ? "active" : ""}`}
+              onClick={() => {
+                setActiveSection("coupons");
+                setMenuOpen(false);
+              }}
+            >
+              <Icon name="ticket" /> <span className="nav-label">Mis cupones</span>
+            </button>
           )}
           {canManageUsers && (
             <button
@@ -1329,6 +1463,31 @@ export default function Home() {
                 </button>
               )}
             </section>
+          ) : activeSection === "coupons" && canViewCoupons ? (
+            <>
+              <div className="intro-row">
+                <div>
+                  <div className="eyebrow"><span className="eyebrow-dot" /> BENEFICIOS ASIGNADOS</div>
+                  <h1>{canViewAllCoupons ? "Cupones del equipo" : "Mis cupones"}</h1>
+                  <p className="subtitle">Consulta vigencias, condiciones y el estado de tus beneficios.</p>
+                </div>
+              </div>
+              <CouponsPanel
+                coupons={coupons}
+                employeeNames={employeeNames}
+                loading={couponsLoading}
+                error={couponsError}
+                canViewAll={canViewAllCoupons}
+                canManage={canManageCoupons}
+                employees={couponEmployees}
+                busy={couponBusy}
+                notice={couponNotice}
+                actionError={couponActionError}
+                onRetry={() => setCouponRefresh((current) => current + 1)}
+                onSave={handleCouponSave}
+                onDelete={handleCouponDelete}
+              />
+            </>
           ) : activeSection === "admin" && canManageUsers ? (
             <>
               <div className="intro-row">
@@ -1602,6 +1761,7 @@ export default function Home() {
               className="mobile-menu-toggle"
               aria-label="Abrir menú"
               aria-expanded={menuOpen}
+              aria-controls="app-navigation"
               onClick={() => setMenuOpen(true)}
             >
               <span className="hamburger-lines" aria-hidden="true">
@@ -1632,6 +1792,27 @@ export default function Home() {
                   </button>
                 )}
               </section>
+            ) : activeSection === "coupons" && canViewCoupons ? (
+              <>
+                <div className="eyebrow"><span className="eyebrow-dot" /> BENEFICIOS ASIGNADOS</div>
+                <h1>{canViewAllCoupons ? "Cupones del equipo" : "Mis cupones"}</h1>
+                <p className="mobile-subtitle">Consulta vigencias, condiciones y estados.</p>
+                <CouponsPanel
+                  coupons={coupons}
+                  employeeNames={employeeNames}
+                  loading={couponsLoading}
+                  error={couponsError}
+                  canViewAll={canViewAllCoupons}
+                  canManage={canManageCoupons}
+                  employees={couponEmployees}
+                  busy={couponBusy}
+                  notice={couponNotice}
+                  actionError={couponActionError}
+                  onRetry={() => setCouponRefresh((current) => current + 1)}
+                  onSave={handleCouponSave}
+                  onDelete={handleCouponDelete}
+                />
+              </>
             ) : activeSection === "admin" && canManageUsers ? (
               <>
                 <div className="eyebrow"><span className="eyebrow-dot" /> ADMINISTRACIÓN</div>

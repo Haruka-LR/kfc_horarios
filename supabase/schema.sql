@@ -24,6 +24,50 @@ create index if not exists employees_full_name_lower_idx
 create index if not exists employees_auth_user_id_idx
   on public.employees (auth_user_id);
 
+create table if not exists public.coupons (
+  id uuid primary key default gen_random_uuid(),
+  coupon_group_id uuid not null default gen_random_uuid(),
+  employee_id uuid not null references public.employees (id) on delete cascade,
+  code text not null,
+  title text not null,
+  description text,
+  conditions text,
+  source text not null default 'Asignación interna',
+  valid_from date not null default current_date,
+  valid_until date not null,
+  used_at timestamptz,
+  image_path text,
+  assigned_by uuid references auth.users (id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (valid_until >= valid_from),
+  unique (coupon_group_id, employee_id)
+);
+
+alter table public.coupons add column if not exists coupon_group_id uuid;
+update public.coupons
+set coupon_group_id = gen_random_uuid()
+where coupon_group_id is null;
+alter table public.coupons alter column coupon_group_id set default gen_random_uuid();
+alter table public.coupons alter column coupon_group_id set not null;
+alter table public.coupons drop constraint if exists coupons_code_key;
+create unique index if not exists coupons_employee_code_unique
+  on public.coupons (employee_id, code);
+create unique index if not exists coupons_group_employee_unique
+  on public.coupons (coupon_group_id, employee_id);
+
+create index if not exists coupons_employee_id_idx
+  on public.coupons (employee_id);
+
+create index if not exists coupons_valid_until_idx
+  on public.coupons (valid_until);
+
+alter table public.coupons add column if not exists image_path text;
+
+insert into storage.buckets (id, name, public)
+values ('coupon-images', 'coupon-images', false)
+on conflict (id) do nothing;
+
 create table if not exists public.shifts (
   id uuid primary key default gen_random_uuid(),
   schedule_id uuid not null references public.schedules (id) on delete cascade,
@@ -146,6 +190,7 @@ $$;
 
 alter table public.schedules enable row level security;
 alter table public.employees enable row level security;
+alter table public.coupons enable row level security;
 alter table public.shifts enable row level security;
 alter table public.user_profiles enable row level security;
 
@@ -161,6 +206,19 @@ create policy "Authorized users can view employees"
   on public.employees for select to authenticated
   using (public.can_read_schedules());
 
+drop policy if exists "Users can view assigned coupons" on public.coupons;
+create policy "Users can view assigned coupons"
+  on public.coupons for select to authenticated
+  using (
+    public.is_manager_or_admin()
+    or exists (
+      select 1
+      from public.employees e
+      where e.id = coupons.employee_id
+        and e.auth_user_id = auth.uid()
+    )
+  );
+
 drop policy if exists "Authenticated users can view shifts" on public.shifts;
 drop policy if exists "Authorized users can view shifts" on public.shifts;
 create policy "Authorized users can view shifts"
@@ -172,9 +230,9 @@ create policy "Users can view own profile or admins view all"
   on public.user_profiles for select to authenticated
   using (user_id = auth.uid() or public.is_admin());
 
-revoke all on public.schedules, public.employees, public.shifts, public.user_profiles from public, anon;
-grant select on public.schedules, public.employees, public.shifts, public.user_profiles to authenticated;
-grant select, insert, update, delete on public.schedules, public.employees, public.shifts, public.user_profiles to service_role;
+revoke all on public.schedules, public.employees, public.coupons, public.shifts, public.user_profiles from public, anon;
+grant select on public.schedules, public.employees, public.coupons, public.shifts, public.user_profiles to authenticated;
+grant select, insert, update, delete on public.schedules, public.employees, public.coupons, public.shifts, public.user_profiles to service_role;
 
 revoke all on function public.current_app_role() from public, anon;
 grant execute on function public.current_app_role() to authenticated, service_role;
