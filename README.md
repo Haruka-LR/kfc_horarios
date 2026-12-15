@@ -30,6 +30,7 @@ Consulta la guía completa en [`docs/PERMISOS_Y_USUARIOS.md`](./docs/PERMISOS_Y_
 - Las cuentas con rol `admin` tienen acceso al panel **Usuarios y roles** para promover roles, vincular/desvincular cuentas y editar puestos operativos.
 - El registro solo pide correo y contraseña. Después, la cuenta se vincula eligiendo el nombre registrado en el horario; la búsqueda tolera mayúsculas, acentos, fragmentos, errores leves y palabras en otro orden, y muestra opciones o sugerencias cercanas cuando corresponde.
 - Con permiso para ver al equipo, **Directorio de personal** permite buscar por nombre o área y abrir el horario de cualquier persona de la semana publicada. El filtro de día aplica a **Mi horario**, al directorio y a la tabla del equipo.
+- **Mis cupones** muestra la imagen del beneficio asignado al empleado, junto con su vigencia, fuente y condiciones. Administradores y gerentes pueden asignar un cupón a todos los empleados o a uno específico, y consultar, editar o eliminar el grupo completo; las imágenes se almacenan en el bucket privado `coupon-images` y se entregan mediante URLs firmadas temporales.
 
 ## Vercel
 
