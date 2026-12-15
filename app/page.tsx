@@ -21,6 +21,12 @@ import { MAX_SCHEDULE_PDF_BYTES } from "@/lib/schedule-constants";
 import type { ParsedSchedule } from "@/lib/schedule-parser";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 import { searchNames } from "@/lib/name-search";
+import {
+  formatDayLabelParts,
+  formatDayLabelSummary,
+  getDayLabelRawCodes,
+  getDayLabelTooltip,
+} from "@/lib/schedule-labels";
 
 type IconName =
   | "grid"
@@ -166,9 +172,56 @@ function formatPreviewDay(value: string) {
   return `${weekday[0].toLocaleUpperCase("es-MX") + weekday.slice(1)} ${date.getDate()}`;
 }
 
-function formatShiftTime(shift: EmployeeShift) {
-  const timeRange = `${shift.startTime?.slice(0, 5) ?? "—"} – ${shift.endTime?.slice(0, 5) ?? "—"}`;
-  return shift.dayLabel ? `${timeRange} · ${shift.dayLabel}` : timeRange;
+function formatShiftRangeOnly(shift: Pick<EmployeeShift, "startTime" | "endTime">) {
+  return `${shift.startTime?.slice(0, 5) ?? "—"} – ${shift.endTime?.slice(0, 5) ?? "—"}`;
+}
+
+function renderCodeBadges(dayLabel: string | null | undefined) {
+  const codes = getDayLabelRawCodes(dayLabel);
+  if (codes.length === 0) return null;
+  return (
+    <span className="station-code-list">
+      {codes.map((code) => (
+        <code key={code} className="station-code-badge">
+          {code}
+        </code>
+      ))}
+    </span>
+  );
+}
+
+function renderShiftPill(shift: EmployeeShift | undefined) {
+  if (!shift) {
+    return <span className="shift-pill day-off">Sin turno</span>;
+  }
+
+  if (shift.isDayOff) {
+    const raw = shift.dayLabel ?? "LIB";
+    const parts = formatDayLabelParts(raw);
+    const labelText = parts.map((part) => part.label).join(" · ") || "Descanso";
+    const tooltip = getDayLabelTooltip(raw);
+    return (
+      <span className="shift-pill day-off" title={tooltip}>
+        <span className="shift-pill-main">{labelText}</span>
+        {renderCodeBadges(raw)}
+      </span>
+    );
+  }
+
+  const parts = formatDayLabelParts(shift.dayLabel);
+  const stationLabel = parts.map((part) => part.label).join(" · ");
+  const tooltip = getDayLabelTooltip(shift.dayLabel);
+  return (
+    <span className="shift-pill" title={tooltip}>
+      <span className="shift-pill-main">{formatShiftRangeOnly(shift)}</span>
+      {stationLabel && (
+        <span className="shift-pill-sub">
+          <span>{stationLabel}</span>
+          {renderCodeBadges(shift.dayLabel)}
+        </span>
+      )}
+    </span>
+  );
 }
 
 function formatDateTime(value: string | null) {
@@ -1008,18 +1061,37 @@ export default function Home() {
           {visibleDays.map((day) => {
             const shift = person.shifts[day.key];
             const isDayOff = shift?.isDayOff ?? false;
-            const label = !shift ? "Sin turno" : isDayOff ? shift.dayLabel ?? "Descanso" : formatShiftTime(shift);
+            const labelSource = isDayOff ? shift?.dayLabel ?? "LIB" : shift?.dayLabel;
+            const labelSummary = labelSource ? formatDayLabelSummary(labelSource) : "";
+            const tooltip = labelSource ? getDayLabelTooltip(labelSource) : undefined;
+            const titleText = !shift
+              ? "Sin turno asignado"
+              : isDayOff
+                ? labelSummary || "Descanso"
+                : labelSummary || "Turno asignado";
+            const subText = !shift
+              ? "Sin turno"
+              : isDayOff
+                ? "Evento / ausencia del día"
+                : formatShiftRangeOnly(shift);
+            const statusText = !shift ? "Pendiente" : isDayOff ? labelSummary || "Descanso" : labelSummary || "Turno";
+
             return (
               <article className={`agenda-day ${isDayOff ? "agenda-day-off" : ""}`} key={`${person.id}-agenda-${day.key}`}>
                 <div className="agenda-date">
                   <span>{day.weekday}</span>
                   <strong>{day.dayNumber}</strong>
                 </div>
-                <div className="agenda-event">
-                  <strong>{isDayOff ? label : shift ? "Turno asignado" : "Sin turno asignado"}</strong>
-                  <span>{label}</span>
+                <div className="agenda-event" title={tooltip}>
+                  <strong className="agenda-title-row">
+                    <span>{titleText}</span>
+                    {shift && labelSource && renderCodeBadges(labelSource)}
+                  </strong>
+                  <span>{subText}</span>
                 </div>
-                <span className={`agenda-status ${isDayOff ? "rest-status" : ""}`}>{isDayOff ? label : shift ? "Turno" : "Pendiente"}</span>
+                <span className={`agenda-status ${isDayOff ? "rest-status" : ""}`} title={tooltip}>
+                  {statusText}
+                </span>
               </article>
             );
           })}
@@ -1217,19 +1289,9 @@ export default function Home() {
                         </span>
                       </span>
                     </th>
-                    {visibleDays.map((day) => {
-                      const shift = person.shifts[day.key];
-                      const label = !shift
-                        ? "Sin turno"
-                        : shift.isDayOff
-                          ? shift.dayLabel ?? "Descanso"
-                          : formatShiftTime(shift);
-                      return (
-                        <td key={`${person.id}-${day.key}`}>
-                          <span className={`shift-pill ${shift?.isDayOff ? "day-off" : ""}`}>{label}</span>
-                        </td>
-                      );
-                    })}
+                    {visibleDays.map((day) => (
+                      <td key={`${person.id}-${day.key}`}>{renderShiftPill(person.shifts[day.key])}</td>
+                    ))}
                   </tr>
                 ))}
                 {filteredEmployees.length === 0 && (
@@ -1693,15 +1755,9 @@ export default function Home() {
                                     <span>{getEmployeeRoleLabel(person.role)}</span>
                                   </div>
                                 </td>
-                                {visibleDays.map((day) => {
-                                  const shift = person.shifts[day.key];
-                                  const label = !shift ? "Sin turno" : shift.isDayOff ? shift.dayLabel ?? "Descanso" : formatShiftTime(shift);
-                                  return (
-                                    <td key={`${person.id}-${day.key}`}>
-                                      <span className={`shift-pill ${shift?.isDayOff ? "day-off" : ""}`}>{label}</span>
-                                    </td>
-                                  );
-                                })}
+                                {visibleDays.map((day) => (
+                                  <td key={`${person.id}-${day.key}`}>{renderShiftPill(person.shifts[day.key])}</td>
+                                ))}
                               </tr>
                             ))}
                           {!scheduleLoading && filteredEmployees.length === 0 && (
@@ -1972,11 +2028,7 @@ export default function Home() {
                         <tr key={person.fullName}>
                           <td>{person.fullName}</td>
                           {person.shifts.map((shift) => (
-                            <td key={`${person.fullName}-${shift.workDate}`}>
-                              {shift.isDayOff
-                                ? shift.dayLabel ?? "Descanso"
-                                : `${shift.startTime} – ${shift.endTime}${shift.dayLabel ? ` · ${shift.dayLabel}` : ""}`}
-                            </td>
+                            <td key={`${person.fullName}-${shift.workDate}`}>{renderShiftPill(shift)}</td>
                           ))}
                         </tr>
                       ))}

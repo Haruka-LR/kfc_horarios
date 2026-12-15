@@ -1,4 +1,5 @@
 import { getDocument, GlobalWorkerOptions } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { normalizeScheduleCode } from "./schedule-labels";
 
 // Vercel/serverless: avoid fake-worker module resolution failures by pinning the bundled worker path.
 if (typeof window === "undefined") {
@@ -102,13 +103,6 @@ function groupVisualLines(items: PdfTextItem[], yTolerance = 3.5): PdfTextItem[]
   return lines;
 }
 
-function formatCodeLabel(rawCode: string): string {
-  const normalized = rawCode.trim().toLocaleUpperCase("es-MX");
-  if (normalized === "LIB") return "Descanso";
-  if (normalized === "VAC") return "Vacaciones";
-  return normalized;
-}
-
 function parseTimeRange(token: string) {
   const match = timeRangePattern.exec(token.trim());
   if (!match) return null;
@@ -159,11 +153,23 @@ function parseCellItems(cellItems: PdfTextItem[], workDate: string): ParsedShift
     const last = timeRanges[timeRanges.length - 1];
     const notes: string[] = [];
 
-    if (timeRanges.length > 1) {
-      notes.push(timeRanges.map((range) => `${range.startTime}–${range.endTime}`).join(" / "));
+    if (timeRanges.length === 1) {
+      if (first.tag) {
+        notes.push(normalizeScheduleCode(first.tag));
+      }
+    } else {
+      notes.push(
+        timeRanges
+          .map((range) => {
+            const base = `${range.startTime}–${range.endTime}`;
+            return range.tag ? `${base} (${normalizeScheduleCode(range.tag)})` : base;
+          })
+          .join(" / "),
+      );
     }
+
     if (extraCodes.length > 0) {
-      notes.push(extraCodes.map((code) => code.toLocaleUpperCase("es-MX")).join(" · "));
+      notes.push(extraCodes.map(normalizeScheduleCode).join(" · "));
     }
 
     return {
@@ -171,18 +177,18 @@ function parseCellItems(cellItems: PdfTextItem[], workDate: string): ParsedShift
       startTime: first.startTime,
       endTime: last.endTime,
       isDayOff: false,
-      dayLabel: notes.length > 0 ? notes.join(" · ") : null,
+      dayLabel: notes.length > 0 ? notes.join(" · ").slice(0, 120) : null,
     };
   }
 
   if (extraCodes.length > 0) {
-    const label = extraCodes.map(formatCodeLabel).join(" · ");
+    const normalizedCodes = extraCodes.map(normalizeScheduleCode).join(" · ");
     return {
       workDate,
       startTime: null,
       endTime: null,
       isDayOff: true,
-      dayLabel: label.slice(0, 60),
+      dayLabel: normalizedCodes.slice(0, 120),
     };
   }
 
@@ -191,7 +197,7 @@ function parseCellItems(cellItems: PdfTextItem[], workDate: string): ParsedShift
     startTime: null,
     endTime: null,
     isDayOff: true,
-    dayLabel: combinedText.slice(0, 60) || "Sin asignar",
+    dayLabel: combinedText.slice(0, 120) || "Sin asignar",
   };
 }
 
