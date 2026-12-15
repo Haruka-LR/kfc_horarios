@@ -28,7 +28,8 @@ Consulta la guía completa en [`docs/PERMISOS_Y_USUARIOS.md`](./docs/PERMISOS_Y_
 - Cada cuenta autenticada se sincroniza con `public.user_profiles` (`app_role`: `admin`, `manager`, `employee`) y se vincula `1:1` mediante `employees.auth_user_id` (sin guardar identidad en `localStorage`).
 - Usuarios sin vínculo (`unlinked`) solo ven el flujo para reclamar su perfil disponible (`claim_employee_profile`) y no pueden consultar turnos ni horarios hasta vincularse o tener rol administrativo.
 - Las cuentas con rol `admin` tienen acceso al panel **Usuarios y roles** para promover roles, vincular/desvincular cuentas y editar puestos operativos.
-- Con permiso para ver al equipo, **Directorio de personal** permite filtrar por fragmentos de nombre o área y abrir el horario de cualquier persona de la semana publicada; **Mi horario** permanece destacado por separado.
+- El registro solo pide correo y contraseña. Después, la cuenta se vincula eligiendo el nombre registrado en el horario; la búsqueda tolera mayúsculas, acentos, fragmentos, errores leves y palabras en otro orden, y muestra opciones o sugerencias cercanas cuando corresponde.
+- Con permiso para ver al equipo, **Directorio de personal** permite buscar por nombre o área y abrir el horario de cualquier persona de la semana publicada. El filtro de día aplica a **Mi horario**, al directorio y a la tabla del equipo.
 
 ## Vercel
 

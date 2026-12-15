@@ -19,6 +19,7 @@ import scheduleAnimation from "@/lib/schedule-animation.json";
 import { MAX_SCHEDULE_PDF_BYTES } from "@/lib/schedule-constants";
 import type { ParsedSchedule } from "@/lib/schedule-parser";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
+import { searchNames } from "@/lib/name-search";
 
 type IconName =
   | "grid"
@@ -38,7 +39,8 @@ type IconName =
   | "mail"
   | "eye"
   | "eyeOff"
-  | "shield";
+  | "shield"
+  | "menu";
 
 type Employee = {
   id: string;
@@ -89,6 +91,7 @@ function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
     eye: <><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /></>,
     eyeOff: <><path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8" /><path d="M9.9 5.2A10 10 0 0 1 12 5c6.5 0 10 7 10 7a14 14 0 0 1-3.1 3.8M6.2 6.2C3.5 8 2 12 2 12s3.5 7 10 7c1.3 0 2.5-.3 3.5-.8" /></>,
     shield: <><path d="M12 3 5 6v6c0 5 3.4 8.7 7 10 3.6-1.3 7-5 7-10V6l-7-3Z" /><path d="m9.5 12 1.8 1.8L15 10" /></>,
+    menu: <><path d="M4 7h16M4 12h16M4 17h16" /></>,
   };
 
   return (
@@ -179,7 +182,6 @@ type AuthMode = "sign-in" | "sign-up";
 type AuthCredentials = {
   email: string;
   password: string;
-  fullName: string;
 };
 
 function AuthScreen({
@@ -201,18 +203,13 @@ function AuthScreen({
   onModeChange: (mode: AuthMode) => void;
   onSubmit: (credentials: AuthCredentials) => Promise<void>;
 }) {
-  const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (mode === "sign-up" && password !== confirmPassword) {
-      return;
-    }
-    await onSubmit({ email: email.trim(), password, fullName: fullName.trim() });
+    await onSubmit({ email: email.trim(), password });
   }
 
   return (
@@ -264,7 +261,7 @@ function AuthScreen({
           <div className="auth-card-heading">
             <span className="auth-card-eyebrow">{mode === "sign-up" ? "ÚNETE AL EQUIPO" : "BIENVENIDO DE NUEVO"}</span>
             <h2>{mode === "sign-up" ? "Crea tu cuenta" : "Inicia sesión"}</h2>
-            <p>{mode === "sign-up" ? "Regístrate con tu correo para vincular tu perfil y ver tus horarios." : "Entra para ver tu agenda semanal."}</p>
+            <p>{mode === "sign-up" ? "Crea tu cuenta con correo y contraseña. Después elegirás tu nombre tal como aparece en el horario." : "Entra para ver tu agenda semanal."}</p>
           </div>
 
           <div className="auth-mode-switch" role="tablist" aria-label="Tipo de acceso">
@@ -277,15 +274,6 @@ function AuthScreen({
           </div>
 
           <form className="auth-form" onSubmit={handleSubmit}>
-            {mode === "sign-up" && (
-              <label className="auth-field">
-                <span>Nombre completo</span>
-                <span className="auth-input-wrap">
-                  <Icon name="user" size={17} />
-                  <input value={fullName} onChange={(event) => setFullName(event.target.value)} autoComplete="name" placeholder="Como aparece en tu horario" required />
-                </span>
-              </label>
-            )}
             <label className="auth-field">
               <span>Correo electrónico</span>
               <span className="auth-input-wrap">
@@ -311,30 +299,11 @@ function AuthScreen({
                 </button>
               </span>
             </label>
-            {mode === "sign-up" && (
-              <label className="auth-field">
-                <span>Confirma tu contraseña</span>
-                <span className="auth-input-wrap">
-                  <Icon name="lock" size={17} />
-                  <input
-                    type={showPassword ? "text" : "password"}
-                    value={confirmPassword}
-                    onChange={(event) => setConfirmPassword(event.target.value)}
-                    autoComplete="new-password"
-                    minLength={8}
-                    placeholder="Vuelve a escribirla"
-                    required
-                  />
-                </span>
-                {confirmPassword && password !== confirmPassword && <small className="auth-field-error">Las contraseñas no coinciden.</small>}
-              </label>
-            )}
-
             {error && <p className="auth-feedback auth-feedback-error" role="alert">{error}</p>}
             {notice && <p className="auth-feedback auth-feedback-success" role="status">{notice}</p>}
             {!configured && <p className="auth-feedback auth-feedback-error" role="alert">Falta configurar Supabase en el archivo .env de la raíz del proyecto.</p>}
             {loading && <p className="auth-loading-note" role="status"><span className="auth-loading-dot" /> Revisando tu sesión…</p>}
-            <button type="submit" className="auth-submit" disabled={!configured || loading || busy || (mode === "sign-up" && password !== confirmPassword)}>
+            <button type="submit" className="auth-submit" disabled={!configured || loading || busy}>
               {busy ? (
                 <>
                   <span className="button-spinner" /> Procesando…
@@ -382,6 +351,7 @@ export default function Home() {
   const [claimNotice, setClaimNotice] = useState("");
 
   const [activeSection, setActiveSection] = useState<AppSection>("schedules");
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const fileInput = useRef<HTMLInputElement>(null);
   const [showUploader, setShowUploader] = useState(false);
@@ -393,6 +363,7 @@ export default function Home() {
 
   const [query, setQuery] = useState("");
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
+  const [selectedDayKey, setSelectedDayKey] = useState("all");
 
   const [schedule, setSchedule] = useState<Schedule | null>(null);
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -475,6 +446,15 @@ export default function Home() {
       subscription.unsubscribe();
     };
   }, [supabase]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") setMenuOpen(false);
+    }
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [menuOpen]);
 
   // Cargar contexto autoritativo de rol, permisos y empleado vinculado
   useEffect(() => {
@@ -665,23 +645,45 @@ export default function Home() {
     };
   }, [activeSection, accessContext?.permissions.manage_users, adminRefresh, sessionAccessToken]);
 
+  const employeeSearch = useMemo(
+    () =>
+      searchNames(
+        employees.map((person) => ({
+          id: person.id,
+          fullName: person.name,
+          role: getEmployeeRoleLabel(person.role),
+        })),
+        query,
+      ),
+    [employees, query],
+  );
+  const searchedEmployees = useMemo(() => {
+    const matchIds = new Set(employeeSearch.matches.map((person) => person.id));
+    return employees.filter((person) => matchIds.has(person.id));
+  }, [employeeSearch.matches, employees]);
   const filteredEmployees = useMemo(() => {
-    const searchTerms = normalizeName(query).split(" ").filter(Boolean);
-    return employees
-      .filter((person) => {
-        const searchableText = normalizeName(`${person.name} ${person.role} ${getEmployeeRoleLabel(person.role)}`);
-        return searchTerms.every((term) => searchableText.includes(term));
-      })
-      .sort((first, second) => first.name.localeCompare(second.name, "es"));
-  }, [employees, query]);
+    return searchedEmployees.filter((person) => {
+      if (selectedDayKey === "all") return true;
+      const shift = person.shifts[selectedDayKey];
+      return Boolean(shift && !shift.isDayOff);
+    });
+  }, [searchedEmployees, selectedDayKey]);
+  const employeeSearchSuggestions = useMemo(() => {
+    const suggestionIds = new Set(employeeSearch.suggestions.map((person) => person.id));
+    return employees.filter((person) => suggestionIds.has(person.id));
+  }, [employeeSearch.suggestions, employees]);
+  const visibleDays = useMemo(
+    () => (selectedDayKey === "all" ? days : days.filter((day) => day.key === selectedDayKey)),
+    [days, selectedDayKey],
+  );
   const employeeGroups = useMemo(() => {
     const groups = new Map<string, Employee[]>();
-    for (const person of filteredEmployees) {
+    for (const person of searchedEmployees) {
       const initial = normalizeName(person.name).charAt(0).toLocaleUpperCase("es-MX") || "#";
       groups.set(initial, [...(groups.get(initial) ?? []), person]);
     }
     return Array.from(groups, ([initial, people]) => ({ initial, people }));
-  }, [filteredEmployees]);
+  }, [searchedEmployees]);
 
   async function handleClaimEmployee(employeeId: string) {
     if (!supabase) return;
@@ -744,7 +746,6 @@ export default function Home() {
           password: credentials.password,
           options: {
             emailRedirectTo: new URL("/", window.location.origin).toString(),
-            data: { full_name: credentials.fullName },
           },
         });
         if (error) {
@@ -796,7 +797,6 @@ export default function Home() {
       setAuthError(error instanceof Error ? error.message : "No se pudo cerrar la sesión.");
     }
   }
-
   function closeUploader() {
     setShowUploader(false);
     setSelectedPdf(null);
@@ -889,26 +889,45 @@ export default function Home() {
 
   function renderAgenda(person: Employee, isLookup = false) {
     return (
-      <div className={`agenda-list ${isLookup ? "lookup-agenda" : ""}`}>
-        {days.map((day) => {
-          const shift = person.shifts[day.key];
-          const isDayOff = shift?.isDayOff ?? false;
-          const label = !shift ? "Sin turno" : isDayOff ? shift.dayLabel ?? "Descanso" : formatShiftTime(shift);
-          return (
-            <article className={`agenda-day ${isDayOff ? "agenda-day-off" : ""}`} key={`${person.id}-agenda-${day.key}`}>
-              <div className="agenda-date">
-                <span>{day.weekday}</span>
-                <strong>{day.dayNumber}</strong>
-              </div>
-              <div className="agenda-event">
-                <strong>{isDayOff ? label : shift ? "Turno asignado" : "Sin turno asignado"}</strong>
-                <span>{label}</span>
-              </div>
-              <span className={`agenda-status ${isDayOff ? "rest-status" : ""}`}>{isDayOff ? label : shift ? "Turno" : "Pendiente"}</span>
-            </article>
-          );
-        })}
+      <div className="agenda-with-filter">
+        {renderDayFilter()}
+        <div className={`agenda-list ${isLookup ? "lookup-agenda" : ""}`}>
+          {visibleDays.map((day) => {
+            const shift = person.shifts[day.key];
+            const isDayOff = shift?.isDayOff ?? false;
+            const label = !shift ? "Sin turno" : isDayOff ? shift.dayLabel ?? "Descanso" : formatShiftTime(shift);
+            return (
+              <article className={`agenda-day ${isDayOff ? "agenda-day-off" : ""}`} key={`${person.id}-agenda-${day.key}`}>
+                <div className="agenda-date">
+                  <span>{day.weekday}</span>
+                  <strong>{day.dayNumber}</strong>
+                </div>
+                <div className="agenda-event">
+                  <strong>{isDayOff ? label : shift ? "Turno asignado" : "Sin turno asignado"}</strong>
+                  <span>{label}</span>
+                </div>
+                <span className={`agenda-status ${isDayOff ? "rest-status" : ""}`}>{isDayOff ? label : shift ? "Turno" : "Pendiente"}</span>
+              </article>
+            );
+          })}
+        </div>
       </div>
+    );
+  }
+
+  function renderDayFilter() {
+    return (
+      <label className="day-filter">
+        <span>Mostrar</span>
+        <select value={selectedDayKey} onChange={(event) => setSelectedDayKey(event.target.value)} disabled={!schedule}>
+          <option value="all">Toda la semana</option>
+          {days.map((day) => (
+            <option key={day.key} value={day.key}>
+              {day.weekday} {day.dayNumber}
+            </option>
+          ))}
+        </select>
+      </label>
     );
   }
 
@@ -972,9 +991,31 @@ export default function Home() {
                 ))}
               </div>
             ) : (
-              <p className="no-schedule-message">
-                {query ? `No encontramos personas que coincidan con “${query}”.` : "No hay personal registrado en esta semana."}
-              </p>
+              <div className="no-schedule-message search-empty-state">
+                <strong>{query ? `No encontramos personas con “${query}”.` : "No hay personal registrado en esta semana."}</strong>
+                {query && (
+                  <span>
+                    Prueba con parte del nombre o cambia el orden. Puedes usar acentos o no.
+                  </span>
+                )}
+                {employeeSearchSuggestions.length > 0 && (
+                  <div className="search-suggestions">
+                    <span>Resultados cercanos:</span>
+                    {employeeSearchSuggestions.map((person) => (
+                      <button
+                        type="button"
+                        key={person.id}
+                        onClick={() => {
+                          setQuery(person.name);
+                          setSelectedEmployeeId(person.id);
+                        }}
+                      >
+                        {person.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
           </div>
 
@@ -1005,6 +1046,92 @@ export default function Home() {
             )}
           </section>
         </div>
+      </section>
+    );
+  }
+
+  function renderMobileWeeklySchedule() {
+    return (
+      <section className="mobile-weekly-card" aria-labelledby="mobile-weekly-title">
+        <div className="mobile-weekly-heading">
+          <div>
+            <h2 id="mobile-weekly-title">Horario semanal</h2>
+            <p>{schedule ? `${formatScheduleRange(schedule)} · ${schedule.branch_name}` : "Sin semana publicada"}</p>
+          </div>
+          <span>{filteredEmployees.length} personas</span>
+        </div>
+
+        <div className="mobile-weekly-tools">
+          <label className="search-box">
+            <Icon name="search" size={16} />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Buscar persona..."
+              aria-label="Buscar persona en el horario semanal"
+            />
+          </label>
+          {renderDayFilter()}
+        </div>
+
+        {scheduleLoading ? (
+          <p className="no-schedule-message" role="status">Cargando horarios…</p>
+        ) : !schedule ? (
+          <p className="no-schedule-message">Todavía no hay una semana publicada.</p>
+        ) : (
+          <div className="mobile-weekly-scroll" tabIndex={0} aria-label="Tabla semanal, desplaza horizontalmente para ver todos los días">
+            <table className="mobile-weekly-table">
+              <thead>
+                <tr>
+                  <th>PERSONA</th>
+                  {visibleDays.map((day) => (
+                    <th key={day.key}>
+                      {day.weekday}
+                      <span>{day.dayNumber}</span>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {filteredEmployees.map((person) => (
+                  <tr key={person.id}>
+                    <th scope="row">
+                      <span className="mobile-weekly-person">
+                        <span className="person-avatar">{person.initials}</span>
+                        <span>
+                          <strong>{person.name}</strong>
+                          <small>{getEmployeeRoleLabel(person.role)}</small>
+                        </span>
+                      </span>
+                    </th>
+                    {visibleDays.map((day) => {
+                      const shift = person.shifts[day.key];
+                      const label = !shift
+                        ? "Sin turno"
+                        : shift.isDayOff
+                          ? shift.dayLabel ?? "Descanso"
+                          : formatShiftTime(shift);
+                      return (
+                        <td key={`${person.id}-${day.key}`}>
+                          <span className={`shift-pill ${shift?.isDayOff ? "day-off" : ""}`}>{label}</span>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+                {filteredEmployees.length === 0 && (
+                  <tr>
+                    <td className="mobile-weekly-empty" colSpan={visibleDays.length + 1}>
+                      {query ? `No encontramos personas con “${query}”.` : "No hay turnos para este día."}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        <p className="mobile-weekly-help">Desliza hacia los lados para consultar todos los días.</p>
       </section>
     );
   }
@@ -1052,8 +1179,28 @@ export default function Home() {
 
   return (
     <main className="app-shell">
-      <aside className="sidebar">
-        <a className="brand" href="#" aria-label="Turno, inicio" onClick={(event) => { event.preventDefault(); setActiveSection("schedules"); }}>
+      {menuOpen && (
+        <button
+          type="button"
+          className="mobile-menu-backdrop"
+          aria-label="Cerrar menú"
+          onClick={() => setMenuOpen(false)}
+        />
+      )}
+      <aside className={`sidebar ${menuOpen ? "menu-open" : ""}`}>
+        <button
+          type="button"
+          className="sidebar-close"
+          aria-label="Cerrar menú"
+          onClick={() => setMenuOpen(false)}
+        >
+          <Icon name="close" size={18} />
+        </button>
+        <a className="brand" href="#" aria-label="Turno, inicio" onClick={(event) => {
+          event.preventDefault();
+          setActiveSection("schedules");
+          setMenuOpen(false);
+        }}>
           <span className="brand-mark">T</span>
           <span className="brand-copy">
             <strong>turno</strong>
@@ -1066,22 +1213,31 @@ export default function Home() {
           <button
             type="button"
             className={`nav-link nav-button ${activeSection === "schedules" ? "active" : ""}`}
-            onClick={() => setActiveSection("schedules")}
+            onClick={() => {
+              setActiveSection("schedules");
+              setMenuOpen(false);
+            }}
           >
-            <Icon name="grid" /> Horario semanal
+            <Icon name="grid" /> <span className="nav-label">Horario semanal</span>
           </button>
           {canViewTeam && (
-            <a className="nav-link" href="#personal" onClick={() => setActiveSection("schedules")}>
-              <Icon name="users" /> Personal <span className="nav-count">{employees.length}</span>
+            <a className="nav-link" href="#personal" onClick={() => {
+              setActiveSection("schedules");
+              setMenuOpen(false);
+            }}>
+              <Icon name="users" /> <span className="nav-label">Personal</span> <span className="nav-count">{employees.length}</span>
             </a>
           )}
           {canManageUsers && (
             <button
               type="button"
               className={`nav-link nav-button ${activeSection === "admin" ? "active" : ""}`}
-              onClick={() => setActiveSection("admin")}
+              onClick={() => {
+                setActiveSection("admin");
+                setMenuOpen(false);
+              }}
             >
-              <Icon name="shield" /> Usuarios y roles
+              <Icon name="shield" /> <span className="nav-label">Usuarios y roles</span>
             </button>
           )}
         </nav>
@@ -1100,6 +1256,7 @@ export default function Home() {
                 onClick={() => {
                   setShowUploader(true);
                   setUploadNotice("");
+                  setMenuOpen(false);
                 }}
               >
                 Cargar PDF <Icon name="arrow" size={14} />
@@ -1110,9 +1267,12 @@ export default function Home() {
           <button
             type="button"
             className={`nav-link nav-button settings-link ${activeSection === "permissions" ? "active" : ""}`}
-            onClick={() => setActiveSection("permissions")}
+            onClick={() => {
+              setActiveSection("permissions");
+              setMenuOpen(false);
+            }}
           >
-            <Icon name="settings" /> Permisos y perfil
+            <Icon name="settings" /> <span className="nav-label">Permisos y perfil</span>
           </button>
 
           <div className="profile">
@@ -1340,10 +1500,7 @@ export default function Home() {
                           <Icon name="search" size={17} />
                           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar persona..." aria-label="Buscar persona" />
                         </label>
-                        <span className="week-select">
-                          <Icon name="calendar" size={16} />
-                          <span>{schedule ? "Última semana" : "Sin semana"}</span>
-                        </span>
+                        {renderDayFilter()}
                       </div>
                     </div>
 
@@ -1352,7 +1509,7 @@ export default function Home() {
                         <thead>
                           <tr>
                             <th className="person-column">PERSONA</th>
-                            {days.map((day) => (
+                            {visibleDays.map((day) => (
                               <th key={day.key}>
                                 {day.weekday}
                                 <span>{day.dayNumber}</span>
@@ -1377,7 +1534,7 @@ export default function Home() {
                                     <span>{getEmployeeRoleLabel(person.role)}</span>
                                   </div>
                                 </td>
-                                {days.map((day) => {
+                                {visibleDays.map((day) => {
                                   const shift = person.shifts[day.key];
                                   const label = !shift ? "Sin turno" : shift.isDayOff ? shift.dayLabel ?? "Descanso" : formatShiftTime(shift);
                                   return (
@@ -1390,8 +1547,22 @@ export default function Home() {
                             ))}
                           {!scheduleLoading && filteredEmployees.length === 0 && (
                             <tr>
-                              <td className="empty-row" colSpan={days.length + 1}>
-                                {query ? `No encontramos personas con “${query}”.` : schedule ? "No hay personas registradas para mostrar." : "No hay horarios publicados en Supabase."}
+                              <td className="empty-row" colSpan={visibleDays.length + 1}>
+                                {query ? (
+                                  <span className="table-empty-search">
+                                    <strong>No encontramos personas con “{query}”.</strong>
+                                    {employeeSearchSuggestions.length > 0 && (
+                                      <span>
+                                        ¿Quisiste decir?{" "}
+                                        {employeeSearchSuggestions.map((person, index) => (
+                                          <button type="button" key={person.id} onClick={() => setQuery(person.name)}>
+                                            {person.name}{index < employeeSearchSuggestions.length - 1 ? ", " : ""}
+                                          </button>
+                                        ))}
+                                      </span>
+                                    )}
+                                  </span>
+                                ) : schedule ? "No hay personas registradas para mostrar." : "No hay horarios publicados en Supabase."}
                               </td>
                             </tr>
                           )}
@@ -1426,6 +1597,19 @@ export default function Home() {
           {claimNotice && <p className="auth-feedback auth-feedback-success mobile-auth-error" role="status">{claimNotice}</p>}
 
           <header className="mobile-header">
+            <button
+              type="button"
+              className="mobile-menu-toggle"
+              aria-label="Abrir menú"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen(true)}
+            >
+              <span className="hamburger-lines" aria-hidden="true">
+                <span />
+                <span />
+                <span />
+              </span>
+            </button>
             <a className="brand mobile-brand" href="#" aria-label="Turno, inicio" onClick={(event) => { event.preventDefault(); setActiveSection("schedules"); }}>
               <span className="brand-mark">T</span>
               <span className="brand-copy">
@@ -1433,12 +1617,6 @@ export default function Home() {
                 <small>{ROLE_LABELS[effectiveRole].toUpperCase()}</small>
               </span>
             </a>
-            <div className="mobile-header-actions">
-              {accessContext && <RoleBadge role={effectiveRole} />}
-              <button type="button" className="mobile-signout" onClick={() => void handleSignOut()}>
-                Salir
-              </button>
-            </div>
           </header>
 
           <div className="mobile-page">
@@ -1557,6 +1735,7 @@ export default function Home() {
                       )}
                     </section>
 
+                    {canViewTeam && renderMobileWeeklySchedule()}
                     {canViewTeam && renderEmployeeDirectory(true)}
                     <p className="mobile-data-note">
                       <Icon name="lock" size={13} /> Tu horario se muestra según tu cuenta vinculada en Supabase; el PDF original no se abre en esta vista.
@@ -1567,50 +1746,6 @@ export default function Home() {
             )}
           </div>
 
-          <nav className="mobile-tab-bar" aria-label="Navegación">
-            <button
-              type="button"
-              className={`mobile-tab ${activeSection === "schedules" ? "active" : ""}`}
-              onClick={() => {
-                setActiveSection("schedules");
-                setTimeout(() => document.getElementById("mobile-my-schedule")?.scrollIntoView({ behavior: "smooth" }), 50);
-              }}
-            >
-              <Icon name="calendar" size={18} />
-              Mi horario
-            </button>
-            {canViewTeam && (
-              <button
-                type="button"
-                className="mobile-tab"
-                onClick={() => {
-                  setActiveSection("schedules");
-                  setTimeout(() => document.getElementById("mobile-personal")?.scrollIntoView({ behavior: "smooth" }), 50);
-                }}
-              >
-                <Icon name="users" size={18} />
-                Personal
-              </button>
-            )}
-            <button
-              type="button"
-              className={`mobile-tab ${activeSection === "permissions" ? "active" : ""}`}
-              onClick={() => setActiveSection("permissions")}
-            >
-              <Icon name="settings" size={18} />
-              Mi rol
-            </button>
-            {canManageUsers && (
-              <button
-                type="button"
-                className={`mobile-tab ${activeSection === "admin" ? "active" : ""}`}
-                onClick={() => setActiveSection("admin")}
-              >
-                <Icon name="shield" size={18} />
-                Admin
-              </button>
-            )}
-          </nav>
         </div>
       </section>
 

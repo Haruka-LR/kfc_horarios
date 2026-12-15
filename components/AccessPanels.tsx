@@ -11,6 +11,7 @@ import {
   type PermissionKey,
   type PermissionMap,
 } from "@/lib/rbac";
+import { searchNames } from "@/lib/name-search";
 
 export type UnclaimedEmployee = {
   id: string;
@@ -58,15 +59,6 @@ export type AdminEmployeeRecord = {
   authUserId: string | null;
 };
 
-function normalizeText(value: string) {
-  return value
-    .trim()
-    .replace(/\s+/g, " ")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLocaleLowerCase("es");
-}
-
 export function RoleBadge({ role }: { role: EffectiveAccessRole }) {
   return <span className={`role-badge role-${role}`}>{ROLE_LABELS[role]}</span>;
 }
@@ -95,19 +87,27 @@ export function ClaimEmployeePanel({
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState("");
 
-  const normalizedUserName = userFullName ? normalizeText(userFullName) : "";
-  const suggestedEmployee = normalizedUserName
-    ? unclaimedEmployees.find((item) => normalizeText(item.full_name) === normalizedUserName) ?? null
-    : null;
-
-  const filtered = unclaimedEmployees.filter((item) =>
-    normalizeText(`${item.full_name} ${item.role ?? ""}`).includes(normalizeText(search)),
-  );
-
+  const searchCandidates = unclaimedEmployees.map((item) => ({
+    id: item.id,
+    fullName: item.full_name,
+    role: item.role,
+  }));
+  const searchResults = searchNames(searchCandidates, search || userFullName || "");
+  const filtered = searchResults.matches.map((item) => ({
+    id: item.id,
+    full_name: item.fullName,
+    role: item.role,
+  }));
+  const suggestions = searchResults.suggestions.map((item) => ({
+    id: item.id,
+    full_name: item.fullName,
+    role: item.role,
+  }));
   const effectiveSelectedId =
     selectedId && filtered.some((item) => item.id === selectedId)
       ? selectedId
-      : suggestedEmployee?.id ?? filtered[0]?.id ?? "";
+      : filtered[0]?.id ?? "";
+  const selectedEmployee = filtered.find((item) => item.id === effectiveSelectedId) ?? null;
 
   return (
     <section className={compact ? "claim-inline-box" : "claim-card"}>
@@ -126,25 +126,6 @@ export function ClaimEmployeePanel({
         </div>
       </div>
 
-      {suggestedEmployee && (
-        <div className="claim-suggestion">
-          <div>
-            <strong>Coincidencia encontrada: {suggestedEmployee.full_name}</strong>
-            <span>
-              {suggestedEmployee.role ?? "Personal"} · Coincide con el nombre de tu cuenta
-            </span>
-          </div>
-          <button
-            type="button"
-            className="primary-button"
-            disabled={busy || loading}
-            onClick={() => void onClaim(suggestedEmployee.id)}
-          >
-            {busy ? "Vinculando…" : "Vincular este perfil"}
-          </button>
-        </div>
-      )}
-
       {loading ? (
         <p className="no-schedule-message">Cargando perfiles disponibles desde Supabase…</p>
       ) : unclaimedEmployees.length === 0 ? (
@@ -162,35 +143,73 @@ export function ClaimEmployeePanel({
               placeholder="Ej. María López..."
               disabled={busy}
             />
+            <small className="claim-help">
+              Puedes escribir solo parte del nombre o cambiar el orden de las palabras.
+            </small>
           </label>
 
-          <label className="claim-field">
-            <span>Perfil disponible ({filtered.length})</span>
-            <select
-              value={effectiveSelectedId}
-              onChange={(event) => setSelectedId(event.target.value)}
-              disabled={busy || filtered.length === 0}
+          <div className="claim-results" aria-live="polite">
+            <span className="claim-results-label">
+              {search ? `Coincidencias (${filtered.length})` : "Selecciona tu perfil"}
+            </span>
+            {filtered.length > 0 ? (
+              <div className="claim-result-list">
+                {filtered.map((item) => (
+                  <label className={`claim-result ${effectiveSelectedId === item.id ? "selected" : ""}`} key={item.id}>
+                    <input
+                      type="radio"
+                      name="claim-employee"
+                      value={item.id}
+                      checked={effectiveSelectedId === item.id}
+                      onChange={() => setSelectedId(item.id)}
+                      disabled={busy}
+                    />
+                    <span>
+                      <strong>{item.full_name}</strong>
+                      <small>{item.role ?? "Personal"} · Nombre registrado en el horario</small>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            ) : (
+              <div className="claim-empty">
+                <strong>No encontramos ese nombre.</strong>
+                <span>Revisa la escritura o prueba con una parte del nombre.</span>
+                {suggestions.length > 0 && (
+                  <div className="claim-suggestions">
+                    <small>¿Quisiste decir?</small>
+                    {suggestions.map((item) => (
+                      <button
+                        type="button"
+                        key={item.id}
+                        onClick={() => {
+                          setSearch(item.full_name);
+                          setSelectedId(item.id);
+                        }}
+                      >
+                        {item.full_name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="claim-confirm">
+            <div>
+              <span>Perfil seleccionado</span>
+              <strong>{selectedEmployee?.full_name ?? "Elige una opción"}</strong>
+            </div>
+            <button
+              type="button"
+              className="primary-button"
+              disabled={busy || !effectiveSelectedId}
+              onClick={() => effectiveSelectedId && void onClaim(effectiveSelectedId)}
             >
-              {filtered.length === 0 ? (
-                <option value="">Sin coincidencias</option>
-              ) : (
-                filtered.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.full_name} ({item.role ?? "Personal"})
-                  </option>
-                ))
-              )}
-            </select>
-          </label>
-
-          <button
-            type="button"
-            className="primary-button"
-            disabled={busy || !effectiveSelectedId}
-            onClick={() => effectiveSelectedId && void onClaim(effectiveSelectedId)}
-          >
-            {busy ? "Vinculando…" : "Vincular mi cuenta"}
-          </button>
+              {busy ? "Vinculando…" : "Vincular mi cuenta"}
+            </button>
+          </div>
         </div>
       )}
 
